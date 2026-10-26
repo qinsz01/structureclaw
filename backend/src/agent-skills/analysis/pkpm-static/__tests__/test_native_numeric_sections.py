@@ -13,7 +13,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runtime"))
-from native_numeric_sections import compile_numeric_sections, verify_numeric_sections, has_numeric_sections, _members
+from native_numeric_sections import (compile_numeric_sections, verify_numeric_sections, has_numeric_sections,
+                                    has_explicit_rectangular_sections, _members)
 from native_model_contract import pkpm_numeric_section_properties
 
 
@@ -49,6 +50,60 @@ def test_compiler_binds_all_members_and_preserves_the_source_and_unrelated_nativ
     checked = verify_numeric_sections(root, model)
     assert checked["verified"] is True
     assert len(checked["solverDataSha256"]) == 64
+
+
+def rectangular_source(solved):
+    root, model, payloads = solved
+    for section in model["sections"]:
+        section.update(type="rectangular", shape={"kind": "rectangular", "B": 500., "H": 500.},
+                       properties={"A": .25, "J": .008802083333333334,
+                                   "Iy": 1 / 192, "Iz": 1 / 192})
+    return root, model, payloads
+
+
+def test_explicit_rectangle_properties_are_cast_once_without_changing_geometry(solved):
+    root, model, payloads = rectangular_source(solved)
+    before = bytearray(payloads["SDATA.SAT.precompile"])
+    member = _members(before, model)["c0-0-1"]
+    # Isolate the observed SDK path: a physical shape's computed inertia can
+    # differ by an ULP from rounding the authored SI property once.
+    offset = member["offset"] + 128
+    bits = struct.unpack_from("<I", before, offset)[0]
+    struct.pack_into("<I", before, offset, bits + 1)
+    (root / "SDATA.SAT").write_bytes(before)
+    original = copy.deepcopy(model)
+    assert has_explicit_rectangular_sections(model)
+    assert not has_numeric_sections(model)
+    evidence = compile_numeric_sections(root, model)
+    after = (root / "SDATA.SAT").read_bytes()
+    assert model == original
+    assert evidence["carrier"]["physicalShapeDimensionsPreserved"] is True
+    assert struct.unpack_from("<I", after, offset)[0] == bits
+    allowed = {i for row in evidence["members"].values() for i in range(row["byteOffset"], row["byteOffset"] + 16)}
+    assert {i for i, (a, b) in enumerate(zip(before, after)) if a != b} <= allowed
+
+
+@pytest.mark.parametrize("change", ("property", "dimensions", "duplicate"))
+def test_rectangular_compilation_cannot_hide_a_physical_section_error(solved, change):
+    root, model, payloads = rectangular_source(solved)
+    if change == "property":
+        model["sections"][0]["properties"]["Iy"] *= 1.01
+    elif change == "dimensions":
+        model["sections"][0]["shape"]["B"] = 501.
+    else:
+        model["sections"][0]["Iy"] = .1
+    with pytest.raises(ValueError, match="differs|Conflicting"):
+        compile_numeric_sections(root, model)
+    assert (root / "SDATA.SAT").read_bytes() == payloads["SDATA.SAT.precompile"]
+
+
+def test_precision_compilation_does_not_enable_unreviewed_shape_or_rigid_paths(solved):
+    _, model, _ = rectangular_source(solved)
+    model["analysis_control"]["rigid_offsets"] = True
+    assert not has_explicit_rectangular_sections(model)
+    model["analysis_control"]["rigid_offsets"] = False
+    model["sections"][0]["shape"] = {"kind": "Box", "B": 500., "H": 500., "T": 10.}
+    assert not has_explicit_rectangular_sections(model)
 
 
 @pytest.mark.parametrize("change", ["model", "solved-property", "receipt", "missing-member", "compiled-input"])

@@ -761,8 +761,10 @@ def run_analysis(model: Dict[str, Any], parameters: Dict[str, Any]) -> Dict[str,
 
     # ---- Phase 2: Run SATWE via JWSCYCLE.exe ----
     timeout = int(parameters.get("timeout", 600))
-    from native_numeric_sections import has_numeric_sections, verify_numeric_sections
+    from native_numeric_sections import has_numeric_sections, has_explicit_rectangular_sections, verify_numeric_sections
     numeric_sections = has_numeric_sections(model_dict)
+    compile_sections = numeric_sections or (design_plan is None and material_plan is None
+                                            and has_explicit_rectangular_sections(model_dict))
     design_options = {"design_plan": design_plan} if design_plan is not None else {}
     from native_member_releases import beam_release_plan
     if any(beam_release_plan(row)["nativeCode"] != 1 for row in model_dict["elements"]):
@@ -772,7 +774,7 @@ def run_analysis(model: Dict[str, Any], parameters: Dict[str, Any]) -> Dict[str,
         design_options.update(rigid_model=model_dict, load_mapping=converter_mappings["native_load_mapping"])
     if resolved_rigid_floor(model_dict) is True or material_plan is not None:
         design_options["settings_model"] = model_dict
-    if numeric_sections:
+    if compile_sections:
         _run_jws_cycle(cycle_path, work_dir, timeout=timeout,
                        constraints=converter_mappings.get("native_end_constraints"), section_model=model_dict, include_design=bool(design_plan), **design_options)
     elif converter_mappings.get("native_end_constraints"):
@@ -790,7 +792,7 @@ def run_analysis(model: Dict[str, Any], parameters: Dict[str, Any]) -> Dict[str,
         material_verification = verify_standard_materials(work_dir, model_dict, design_plan or material_plan, cycle_path)
     else:
         material_verification = verify_solver_materials(work_dir, converter_mappings.get("native_materials", {}))
-    section_verification = verify_numeric_sections(work_dir, model_dict) if numeric_sections else None
+    section_verification = verify_numeric_sections(work_dir, model_dict) if compile_sections else None
 
     # ---- Phase 3: Extract results via APIPyInterface ----
     # material_family was already detected in Phase 1 and passed to converter
