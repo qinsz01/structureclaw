@@ -34,7 +34,8 @@ def test_actual_custom_case_six_dofs_are_bound_to_separate_native_file(tmp_path)
         read_native_displacements(tmp_path, data["native_nodes"], api)
 
 
-def test_real_frame_cuts_produce_complete_reactions_and_cancel_in_combination(monkeypatch):
+@pytest.mark.parametrize("profile,version", [("pkpm-2025-r2.5", "2025R2.5"), ("pkpm-2027-r1.0.1", "2027R1.0.1")])
+def test_real_frame_cuts_produce_complete_reactions_and_cancel_in_combination(monkeypatch, profile, version):
     data = json.loads((Path(__file__).parent / "fixtures/native-two-floor-frame.json").read_text(encoding="utf-8"))
     artifacts = {name: base64.b64decode(blob) for name, blob in data["files"].items()}
     geometry = bind_native_geometry(data["model"], data["snapshot"], artifacts)
@@ -45,9 +46,12 @@ def test_real_frame_cuts_produce_complete_reactions_and_cancel_in_combination(mo
     case = {"status": "success", "displacements": disps, "memberStations": data["memberStations"]}
     settings = {"verified": True, "requested": dict.fromkeys(("self_weight", "rigid_floor", "rigid_offsets", "construction_stage", "p_delta"), False)}
     verified_material = json.loads((Path(__file__).parent / "fixtures/native-multiple-cases-displacements.json").read_text(encoding="utf-8"))["materialVerification"]
+    for material in verified_material["materials"].values():
+        material["installationProfile"] = profile
     result = {"summary": {"effectiveNativeSettings": settings, "nativeMaterialVerification": verified_material}, "warnings": [], "caseResults": {"D": case}}
     actual = native_result_adapter.complete_frame_results(data["model"], result, "unused.JWS")
     assert actual["capabilityStatus"] == "complete"
+    assert actual["nativeContext"]["engineVersion"] == version
     assert len(actual["caseResults"]["D"]["reactions"]) == 8
     assert actual["reactionSource"] == actual["caseResults"]["D"]["reactionSource"]
     assert actual["boundaryDisplacementSource"] == actual["caseResults"]["D"]["boundaryDisplacementSource"]

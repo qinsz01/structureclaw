@@ -987,6 +987,19 @@ def refresh_result_mappings(
 # Main converter
 # ---------------------------------------------------------------------------
 
+def _create_standard_floor(model, story_index: int) -> int:
+    # 2025 creates floor 1 with the project; 2027 starts with no floors.
+    count = model.GetStandFloorCount()
+    if story_index == 1 and count == 1:
+        return 1
+    if count != story_index - 1:
+        raise RuntimeError("Unexpected native standard-floor count / 原生标准层数量异常")
+    floor_index = model.AddStandFloor()
+    if type(floor_index) is not int or floor_index != story_index or model.GetStandFloorCount() != story_index:
+        raise RuntimeError("PKPM did not create an independent standard floor / PKPM 未创建独立标准层")
+    return floor_index
+
+
 def convert_v2_to_jws(
     data: dict,
     work_dir: Path,
@@ -1106,12 +1119,7 @@ def convert_v2_to_jws(
     native_end_constraints = []
     compiled_load_ids = set()
     for story_index, story in enumerate(stories, 1):
-        if story_index == 1:
-            standard_floor_index = 1
-        else:
-            standard_floor_index = model.AddStandFloor()
-            if not isinstance(standard_floor_index, int) or standard_floor_index <= 1:
-                raise RuntimeError("PKPM AddStandFloor did not create an independent standard floor")
+        standard_floor_index = _create_standard_floor(model, story_index)
         model.SetCurrentStandFloor(standard_floor_index)
         floor = model.GetCurrentStandFloor()
         if type(analysis_control.get("rigid_floor")) is bool:
@@ -1175,6 +1183,7 @@ def convert_v2_to_jws(
             compiled_load_ids.update((row["caseId"], row["id"]) for row in floor_loads)
         dead_load, live_load = _story_dead_live_pair(story)
         floor.SetDeadLive(dead_load, live_load)
+        model.SaveOneStandFloor(standard_floor_index)
         floor_load_mapping.append({
             "story": story["id"], "stand_floor_index": standard_floor_index,
             "dead_load": dead_load, "live_load": live_load,
@@ -1212,6 +1221,7 @@ def convert_v2_to_jws(
         model.GetCurrentStandFloor().SetDeadLive(dead_load, live_load)
         if type(analysis_control.get("rigid_floor")) is bool:
             clear_floor_slab(model.GetCurrentStandFloor())
+        model.SaveOneStandFloor(standard_floor_index)
     model.SetCurrentStandFloor(1)
     _configure_satwe_params(model, material_family, site_seismic, wind, analysis_control)
     if design_plan:

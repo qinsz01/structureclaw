@@ -2,15 +2,12 @@
 from __future__ import annotations
 
 import ctypes as c
-import hashlib
-from pathlib import Path
+from native_installation import material_library
 
 
 def add_bottom_pin(api, member_id: int) -> dict:
     """Preserve the exact pin intent; native_stages compiles it for SATWE."""
-    path = Path(api.__file__).parent / "PmsrwData_x64.dll"
-    if hashlib.sha256(path.read_bytes()).hexdigest() != "ca7a47b9006eb4b4f5f88c37014b0da5c090029de518a1d6ab69dbea0d2f6560":
-        raise RuntimeError("Unverified native constraint ABI / 原生约束接口尚未验收")
+    path, digest, profile = material_library(api.__file__)
     dll = c.CDLL(str(path))
     ctor = getattr(dll, "??0CPMJDConstraintDef@@QEAA@XZ")
     ctor.argtypes = [c.c_void_p]; ctor.restype = c.c_void_p
@@ -38,6 +35,7 @@ def add_bottom_pin(api, member_id: int) -> dict:
         source = c.c_int(member_id)
         bind(c.byref(source), binding)
         return {"memberId": member_id, "definitionId": identity.value, "binding": list(binding),
-                "stiffness": list(stiffness), "acceptance": "sdk-readback; solver-input-compilation-required"}
+                "stiffness": list(stiffness), "dllSha256": digest, "installationProfile": profile["id"],
+                "acceptance": "sdk-readback; solver-input-compilation-required"}
     finally:
         dtor(actual); dtor(record)

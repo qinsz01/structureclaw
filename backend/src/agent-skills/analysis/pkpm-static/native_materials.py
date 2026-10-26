@@ -11,6 +11,7 @@ import hashlib
 import math
 import struct
 from pathlib import Path
+from native_installation import material_library
 
 
 class _UserMaterial(ctypes.Structure):
@@ -27,11 +28,7 @@ def add_user_material(api, *, name: str, E: float, nu: float, unit_weight: float
     encoded = name.encode("ascii")
     if not encoded or len(encoded) > 31:
         raise ValueError("Native material name must contain 1–31 ASCII bytes / 原生材料名称须为1至31个ASCII字节")
-    path = Path(api.__file__).parent / "PmsrwData_x64.dll"
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    # Assigned after isolated native save/readback and solver validation.
-    if digest != "ca7a47b9006eb4b4f5f88c37014b0da5c090029de518a1d6ab69dbea0d2f6560":
-        raise RuntimeError("Native material DLL has not passed this ABI audit / 此原生材料库尚未通过接口验收")
+    path, digest, profile = material_library(api.__file__)
     library = ctypes.CDLL(str(path))
     library.AddOneUserMaterial.argtypes = [ctypes.POINTER(_UserMaterial)]
     library.AddOneUserMaterial.restype = None
@@ -55,7 +52,7 @@ def add_user_material(api, *, name: str, E: float, nu: float, unit_weight: float
     if status.value or actual.id != requested.id or actual.name != encoded or list(actual.data) != list(requested.data):
         raise RuntimeError("Native user-material readback differs / 原生自定义材料回读不符")
     return {"nativeMaterialId": actual.id, "nativeName": actual.name.decode(),
-            "nativeValues": list(actual.data), "dllSha256": digest, "recordBytes": ctypes.sizeof(_UserMaterial),
+            "nativeValues": list(actual.data), "dllSha256": digest, "installationProfile": profile["id"], "recordBytes": ctypes.sizeof(_UserMaterial),
             "requested": {"E": E, "nu": nu, "unitWeight": unit_weight},
             "source": "PmsrwData_x64.AddOneUserMaterial/GetUserMaterialByID",
             "acceptance": "native-elastic-analysis-calibrated", "nativeCodeDesignSupported": False}

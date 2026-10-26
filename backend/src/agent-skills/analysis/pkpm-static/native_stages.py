@@ -11,10 +11,12 @@ import time
 
 def run_native_stages(cycle_path, work_dir, constraints, terminate_tree, timeout=120, section_model=None, include_design=False, design_plan=None, release_model=None, settings_model=None, rigid_model=None, load_mapping=None):
     executable = cycle_path.parent.parent / "Ribbon" / "PKPMMain.exe"
+    installation = None
     if section_model is not None or rigid_model is not None:
-        solver = executable.parent / "SAT" / "SAT64" / "WINSAT-A_x64.exe"
-        if hashlib.sha256(solver.read_bytes()).hexdigest() != "28adde523fe58491f96727da7250c21e6304e56aef3d0ba0330da9c57e3adaf3":
-            raise RuntimeError("Native numeric-section compiler version is not verified / 原生数值截面编译版本尚未验收")
+        from native_installation import numeric_solver
+        solver, profile = numeric_solver(cycle_path)
+        installation = {"profile": profile["id"], "solver": str(solver), "solverSha256": profile["solver"],
+                        "materialDllSha256": profile["material"]}
     phases = [
         ["-PMCAD", "-PMCAD", "-AUTORIB", "BACKGROUNDONLY"],
         ["-ANA", "-auto_data", "BACKGROUNDONLY"],
@@ -28,6 +30,8 @@ def run_native_stages(cycle_path, work_dir, constraints, terminate_tree, timeout
                 "nativeFinalizationGeneratesDesignData": True,
                 "phases": [], "status": "failed", "sharedDirectoryConfigurationModified": False}
     evidence["boundaryCompilation"] = []
+    if installation is not None:
+        evidence["installation"] = installation
     rigidity = None
     started = time.time()
     try:

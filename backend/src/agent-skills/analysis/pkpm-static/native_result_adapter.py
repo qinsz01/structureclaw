@@ -51,11 +51,18 @@ def complete_frame_results(model, result, jws_path):
         raise ValueError("Numeric native section verification is incomplete / 原生数值截面核对证据不完整")
     cases = {str(row["id"]): row for row in model["load_cases"]}
     native_labels = {"DL": "dead", "LL": "live"}
-    context = {"engine": "pkpm", "engineVersion": "2025R2.5",
+    from native_installation import PROFILES
+    profiles = {row.get("installationProfile") for row in materials.get("materials", {}).values() if row.get("installationProfile")}
+    installation = next((row for row in PROFILES if profiles == {row["id"]}), None)
+    if profiles and installation is None:
+        raise ValueError("Native material installation profiles conflict / 原生材料安装版本不一致")
+    context = {"engine": "pkpm", "engineVersion": installation["version"] if installation else "2025R2.5",
                "physicalModelHash": _hash(model),
                "stiffnessHash": _hash({key: model.get(key) for key in ("nodes", "elements", "materials", "sections")}),
                "settingsHash": _hash(result["summary"]["effectiveNativeSettings"]),
                "linearStatic": True, "effectiveSettingsVerified": True, "stationConventionsVerified": True}
+    if installation is not None:
+        context["installationProfile"] = installation["id"]
     if section_verification:
         context["sectionCompilation"] = section_verification
     if geometry.get("rigidOffsets"):

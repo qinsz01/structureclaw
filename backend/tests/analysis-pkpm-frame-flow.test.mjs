@@ -242,6 +242,7 @@ function writePkpmApiStub(stubsDir) {
       '        calls.append({"method": "Model.AddStandFloor", "source": source, "index": new_index})',
       '        return new_index',
       '    def GetStandFloorCount(self): return len(self.floors)',
+      '    def SaveOneStandFloor(self, index): calls.append({"method": "Model.SaveOneStandFloor", "index": index})',
       '    def SaveProjectPara(self): calls.append({"method": "Model.SaveProjectPara"})',
       '    def SavePMModel(self):',
       '        if self.jws_path:',

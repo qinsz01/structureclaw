@@ -68,9 +68,11 @@ def _check_pkpm_available() -> Path:
     return p
 
 
-def _import_apipyinterface() -> None:
+def _import_apipyinterface(cycle_path: Path) -> None:
     """Ensure APIPyInterface can be imported; raise EngineNotAvailableError if not."""
     try:
+        from native_installation import prepare_sdk
+        prepare_sdk(cycle_path)
         import APIPyInterface  # noqa: F401
     except ImportError as exc:
         raise EngineNotAvailableError(
@@ -722,7 +724,7 @@ def run_analysis(model: Dict[str, Any], parameters: Dict[str, Any]) -> Dict[str,
     if set(requested_cases) - available_cases:
         raise ValueError("Requested source case does not exist / 请求的源工况不存在")
     cycle_path = _check_pkpm_available()
-    _import_apipyinterface()
+    _import_apipyinterface(cycle_path)
 
     from pkpm_converter import convert_v2_to_jws  # local import after availability check
 
