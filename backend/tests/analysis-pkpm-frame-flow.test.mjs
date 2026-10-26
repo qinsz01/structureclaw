@@ -294,7 +294,7 @@ function runPkpmRuntime(model, options = {}) {
         'def reached_native_entry(): raise RuntimeError("NATIVE_RUNTIME_ENTRY_REACHED")',
         'runtime._check_pkpm_available = reached_native_entry',
       ] : []),
-      'runtime._import_apipyinterface = lambda: None',
+      'runtime._import_apipyinterface = lambda cycle_path: None',
       'import native_materials',
       'native_materials.add_user_material = lambda api, **values: {"nativeMaterialId": 31, "nativeName": values["name"], "requested": {"E": values["E"], "nu": values["nu"], "unitWeight": values["unit_weight"]}}',
       'native_materials.verify_solver_materials = lambda directory, materials: {"materials": materials, "source": "mock-native-readback"}',

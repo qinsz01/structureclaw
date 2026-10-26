@@ -27,8 +27,12 @@ def solved(tmp_path):
     return tmp_path, fixture["model"], payloads
 
 
-def test_compiler_binds_all_members_and_preserves_the_source_and_unrelated_native_bytes(solved):
+@pytest.mark.parametrize("section_type", ("custom", "general"))
+def test_compiler_binds_all_members_and_preserves_the_source_and_unrelated_native_bytes(solved, section_type):
     root, model, payloads = solved
+    for section in model["sections"]:
+        if section["type"] == "custom":
+            section["type"] = section_type
     original = copy.deepcopy(model)
     evidence = compile_numeric_sections(root, model)
     assert len(evidence["members"]) == 42

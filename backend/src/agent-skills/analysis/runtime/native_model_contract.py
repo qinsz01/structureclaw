@@ -126,7 +126,7 @@ def validate_pkpm_material_properties(data: dict[str, Any]) -> None:
 
 def pkpm_numeric_section_properties(section: dict[str, Any]) -> dict[str, float] | None:
     """Pure mechanical source section; never infer a physical carrier shape."""
-    if str(section.get("type", "")).lower() != "custom" or section.get("shape"):
+    if str(section.get("type", "")).lower() not in ("custom", "general") or section.get("shape"):
         return None
     prefix = f"sections.{section.get('id')}"
     props = section.get("properties") or {}

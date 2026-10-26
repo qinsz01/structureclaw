@@ -851,6 +851,16 @@ def _elem_concrete_grade(elem: dict, mat_id_to_grade: dict[str, str]) -> Any:
     return _resolve_concrete_grade(grade)
 
 
+def _apply_member_grade(member, element, grades, material_family, allow_ungraded=False):
+    try:
+        grade = (_elem_grade if material_family == "steel" else _elem_concrete_grade)(element, grades)
+    except (AnalysisCapabilityError, ValueError):
+        if allow_ungraded:
+            return
+        raise
+    (member.SetSteelGrade if material_family == "steel" else member.SetConcreteGrade)(grade)
+
+
 def _nonnegative_float(value: Any, *, field: str, story_id: str) -> float:
     try:
         number = float(value)
@@ -1057,6 +1067,7 @@ def convert_v2_to_jws(
 
     # ---- Material → grade lookup ----
     mat_id_to_grade: dict[str, str] = {}
+    explicit_grade_ids = {str(mat["id"]) for mat in data.get("materials", []) if mat.get("grade")}
     for mat in data.get("materials", []):
         grade = mat.get("grade") or mat.get("name")
         if isinstance(grade, str) and grade.strip():
@@ -1162,10 +1173,13 @@ def convert_v2_to_jws(
                 member = floor.AddBeamEx(pm_section, net.GetID(), 0, 0, 0, 0.0)
                 from native_member_releases import write_beam_release
                 write_beam_release(APIPyInterface, member, element)
-            if material_family == "steel":
-                member.SetSteelGrade(_elem_grade(element, mat_id_to_grade))
-            else:
-                member.SetConcreteGrade(_elem_concrete_grade(element, mat_id_to_grade))
+            # Custom elastic records supply the verified E/nu directly. Their
+            # descriptive names need not identify a nominal design grade.
+            # Standard-grade/design profiles still require explicit grades.
+            allow_ungraded = (bool(native_materials) and design_plan is None and material_plan is None
+                              and str(element["material"]) not in explicit_grade_ids
+                              and not element.get("steel_grade") and not element.get("concrete_grade"))
+            _apply_member_grade(member, element, mat_id_to_grade, material_family, allow_ungraded)
             elem_map[element_id] = {
                 "pmid": _require_member_id(member, element_id=element_id, member_type=element["type"]),
                 "type": role,
