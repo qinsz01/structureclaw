@@ -110,3 +110,51 @@ def test_inclined_column_and_native_coordinate_unit_mismatch_are_rejected(cantil
     args["native_members"]["C0"]["topCoordinates"] = [0., 0., 3000.]
     with pytest.raises(NativeReactionUnavailable, match="coordinates differ"):
         recover_support_reactions(**args)
+
+
+def pin_args(cantilevers):
+    args, _ = cantilevers
+    args["supports"]["N0-base"] = {"restraints": [True] * 3 + [False] * 3,
+        "nativeRestraints": [True] * 3 + [False] * 3,
+        "source": {"kind": "calibrated-native-free-base-rotations",
+                   "rotationStiffnessKNmPerRad": [0., 0., 0.], "zeroRotationCoupling": True}}
+    bottom = next(row for row in args["station_rows"]["C0"] if row["nativeStation"] == 0)
+    bottom["nativeComponents"] = list(bottom["nativeComponents"])
+    bottom["nativeComponents"][3:] = [0., -2**-19, 2**-21]
+    return args
+
+
+def test_proven_free_support_moments_are_exact_and_raw_closure_is_retained(cantilevers):
+    args = pin_args(cantilevers)
+    original = copy.deepcopy(args)
+    row = recover_support_reactions(**args)["reactions"]["N0-base"]
+    assert [row[key] for key in ("mx", "my", "mz")] == [0., 0., 0.]
+    evidence = row["source"]["freeRotationMoments"]
+    assert evidence["rawEndEquilibriumResidualKNm"] == [2**-19, -2**-21, 0.]
+    assert args == original  # Preserve all raw native member cuts.
+
+
+@pytest.mark.parametrize("change", ("nonzero-stiffness", "coupling", "missing-proof", "large-residual"))
+def test_exact_free_reaction_does_not_mask_unknown_constraints_or_large_residuals(cantilevers, change):
+    args = pin_args(cantilevers)
+    source = args["supports"]["N0-base"]["source"]
+    if change == "nonzero-stiffness":
+        source["rotationStiffnessKNmPerRad"][1] = 1.
+    elif change == "coupling":
+        source["zeroRotationCoupling"] = False
+    elif change == "missing-proof":
+        source.pop("zeroRotationCoupling")
+    else:
+        next(row for row in args["station_rows"]["C0"] if row["nativeStation"] == 0)["nativeComponents"][5] = .001
+    with pytest.raises(NativeReactionUnavailable):
+        recover_support_reactions(**args)
+
+
+def test_small_fixed_support_moments_are_never_zeroed(cantilevers):
+    args = pin_args(cantilevers)
+    args["supports"]["N0-base"] = {"restraints": [True] * 6, "nativeRestraints": [True] * 6,
+                                    "source": {"kind": "test-readback-contract"}}
+    row = recover_support_reactions(**args)["reactions"]["N0-base"]
+    assert row["mx"] == 2**-19
+    assert row["my"] == -2**-21
+    assert "freeRotationMoments" not in row["source"]

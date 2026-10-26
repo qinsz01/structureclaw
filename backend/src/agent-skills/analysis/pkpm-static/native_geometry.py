@@ -337,7 +337,8 @@ def bind_native_geometry(model, snapshot, artifacts, *, rigid_offsets=None):
         supports[node_id] = {"restraints": [True] * 3 + [False] * 3, "nativeRestraints": [True] * 3 + [False] * 3,
             "source": {**support_source, "kind": "calibrated-native-free-base-rotations",
                        "rotationSource": "solver-direct-constraint-dofs", "translationPenaltyKNPerM": 1e14,
-                       "rotationStiffnessKNmPerRad": [0., 0., 0.], "translationToleranceM": 1e-11}}
+                       "rotationStiffnessKNmPerRad": [0., 0., 0.], "zeroRotationCoupling": True,
+                       "translationToleranceM": 1e-11}}
     diaphragm_groups = []
     for group in layout["groups"]:
         member_nodes = [row["identity"] for row in layout["rows"] if row["tag"] in group["physicalNodeTags"]]

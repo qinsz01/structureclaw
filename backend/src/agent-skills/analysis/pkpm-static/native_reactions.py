@@ -109,8 +109,9 @@ def recover_support_reactions(*, nodes, members, native_members, supports, stati
         if values not in ([True] * 6, [True] * 3 + [False] * 3) or support.get("nativeRestraints") != values:
             raise NativeReactionUnavailable(f"{node_id}: calibrated native and physical restraints must agree")
         if values[3:] == [False] * 3 and (support.get("source", {}).get("kind") != "calibrated-native-free-base-rotations"
-                or support["source"].get("rotationStiffnessKNmPerRad") != [0., 0., 0.]):
-            raise NativeReactionUnavailable(f"{node_id}: free native rotations lack exact constraint evidence")
+                or support["source"].get("rotationStiffnessKNmPerRad") != [0., 0., 0.]
+                or support["source"].get("zeroRotationCoupling") is not True):
+            raise NativeReactionUnavailable(f"{node_id}: free native rotations lack exact constraint evidence / 自由转动缺少准确的原生约束证据")
         _evidence(support.get("source"), f"{node_id} restraints")
         external = _vector(nodal_loads.get(node_id), 6, f"{node_id} explicit support nodal load")
         components = [-value for value in external]
@@ -130,6 +131,18 @@ def recover_support_reactions(*, nodes, members, native_members, supports, stati
             "memberIds": list(incidence[node_id]),
             "boundary": dict(support["source"]),
         }
+        if values[3:] == [False] * 3:
+            # A verified zero, uncoupled rotational spring cannot supply a
+            # support moment. End-force closure noise is an audit residual,
+            # not a reaction. Keep it and its existing rejection threshold;
+            # never apply this rule to restrained or unverified directions.
+            result[node_id]["source"]["freeRotationMoments"] = {
+                "kind": "derived-from-native-zero-rotation-stiffness",
+                "rawEndEquilibriumResidualKNm": components[3:],
+                "residualRejectionLimitKNm": 1e-5,
+                "publishedReactionKNm": [0., 0., 0.],
+            }
+            result[node_id].update(mx=0., my=0., mz=0.)
     return {"reactions": result, "source": {
         "kind": "derived-node-equilibrium",
         "schema": "pkpm-2025r2.5-vertical-column-reactions/v1",
