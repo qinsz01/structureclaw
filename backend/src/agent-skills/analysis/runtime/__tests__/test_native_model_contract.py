@@ -124,8 +124,10 @@ class NativeModelContractTest(unittest.TestCase):
         self.assertEqual(pkpm_section_shape(section), {"kind": "Rectangle", "B": 300, "H": 600})
         self.assertEqual(section, before)
         section["properties"]["Asy"] = .15
+        self.assertEqual(pkpm_section_shape(section), {"kind": "Rectangle", "B": 300, "H": 600})
+        section["properties"]["Asy"] = .14
         self.assert_rejected(lambda: pkpm_section_shape(section),
-                             "PKPM_NATIVE_SECTION_PROPERTIES_UNVERIFIED", "sections.S.properties.Asy")
+                             "PKPM_RECTANGULAR_SHEAR_AREA_UNSUPPORTED", "sections.S.properties.Asy")
 
     def test_explicit_dimension_contract_never_guesses_by_magnitude(self):
         self.assertEqual(pkpm_section_shape({"id": "S", "type": "rectangular", "width": 10, "height": 20}),

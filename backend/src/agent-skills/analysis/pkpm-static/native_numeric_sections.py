@@ -39,9 +39,9 @@ def _compiled_properties(section):
     if numeric is not None:
         return numeric
     props = section.get("properties") or {}
+    shape = pkpm_section_shape(section)
     if not all(key in props for key in ("A", "Iy", "Iz", "J")):
         return None
-    shape = pkpm_section_shape(section)
     if not shape or shape["kind"] != "Rectangle":
         return None
     for key in ("A", "Iy", "Iz", "J"):
@@ -49,7 +49,13 @@ def _compiled_properties(section):
         if (type(value) not in (int, float) or not math.isfinite(value) or value <= 0
                 or (section.get(key) is not None and section[key] != value)):
             raise ValueError("Conflicting or invalid explicit section property / 显式截面属性冲突或无效")
-    return {key: float(props[key]) for key in ("A", "Iy", "Iz", "J")}
+    values = {key: float(props[key]) for key in ("A", "Iy", "Iz", "J")}
+    # Validated by pkpm_section_shape; keep the stated shear areas in the
+    # receipt even though SATWE obtains them from the rectangular 5/6 rule.
+    for key in ("Asy", "Asz"):
+        if key in props or section.get(key) is not None:
+            values[key] = float(props.get(key, section.get(key)))
+    return values
 
 
 def has_explicit_rectangular_sections(model):

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "runtime"))
 from native_numeric_sections import (compile_numeric_sections, verify_numeric_sections, has_numeric_sections,
                                     has_explicit_rectangular_sections, _members)
 from native_model_contract import pkpm_numeric_section_properties
+from contracts import AnalysisCapabilityError
 
 
 @pytest.fixture
@@ -59,6 +60,45 @@ def rectangular_source(solved):
                        properties={"A": .25, "J": .008802083333333334,
                                    "Iy": 1 / 192, "Iz": 1 / 192})
     return root, model, payloads
+
+
+@pytest.mark.parametrize("location", ("properties", "top-level", "both"))
+def test_explicit_rectangular_default_shear_areas_are_preserved_and_audited(solved, location):
+    root, model, payloads = rectangular_source(solved)
+    for section in model["sections"]:
+        if location in ("properties", "both"):
+            section["properties"].update(Asy=5 * .25 / 6, Asz=5 * .25 / 6)
+        if location in ("top-level", "both"):
+            section.update(Asy=5 * .25 / 6, Asz=5 * .25 / 6)
+    original = copy.deepcopy(model)
+    assert has_explicit_rectangular_sections(model)
+    evidence = compile_numeric_sections(root, model)
+    assert model == original
+    for row in evidence["members"].values():
+        assert row["properties"]["Asy"] == 5 * .25 / 6
+        assert row["properties"]["Asz"] == 5 * .25 / 6
+    (root / "DATA.SAT").write_bytes((root / "SDATA.SAT").read_bytes())
+    assert verify_numeric_sections(root, model)["verified"] is True
+
+
+@pytest.mark.parametrize("change", ("area", "missing-A", "bool", "nan", "inf", "duplicate", "box"))
+def test_rectangular_shear_declarations_cannot_be_silently_ignored(solved, change):
+    root, model, payloads = rectangular_source(solved)
+    section = model["sections"][0]
+    section["properties"].update(Asy=5 * .25 / 6, Asz=5 * .25 / 6)
+    if change == "area":
+        section["properties"]["Asy"] *= .9
+    elif change == "missing-A":
+        del section["properties"]["A"]
+    elif change in ("bool", "nan", "inf"):
+        section["properties"]["Asy"] = {"bool": True, "nan": float("nan"), "inf": float("inf")}[change]
+    elif change == "duplicate":
+        section["Asy"] = .1
+    else:
+        section["shape"] = {"kind": "Box", "B": 500., "H": 500., "T": 10.}
+    with pytest.raises((AnalysisCapabilityError, ValueError)):
+        compile_numeric_sections(root, model)
+    assert (root / "SDATA.SAT").read_bytes() == payloads["SDATA.SAT.precompile"]
 
 
 def test_explicit_rectangle_properties_are_cast_once_without_changing_geometry(solved):

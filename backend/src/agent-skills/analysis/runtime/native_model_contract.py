@@ -176,6 +176,31 @@ def pkpm_section_shape(section: dict[str, Any], schema_version: str = "2.0.0") -
     props = section.get("properties") or {}
     legacy_geometry = {"width", "height", "b", "h", "B", "H"}
     native_checked = {"A", "Iy", "Iz", "J"} if section.get("shape") else set()
+    # The audited explicit-rectangle path uses SATWE's rectangular shear
+    # correction 5/6. Accept the same value when the source states it; never
+    # treat arbitrary shear areas (or other shapes) as harmless metadata.
+    shear_fields = [key for key in ("Asy", "Asz")
+                    if key in props or section.get(key) is not None]
+    if shear_fields:
+        area = props.get("A")
+        if (str((section.get("shape") or {}).get("kind", "")).lower() not in {"rectangle", "rectangular"}
+                or not all(key in props for key in ("A", "Iy", "Iz", "J"))
+                or type(area) not in (int, float) or not math.isfinite(area) or area <= 0):
+            reject([f"{prefix}.{key}" for key in shear_fields],
+                   "Explicit shear areas require a complete audited rectangular section",
+                   "PKPM_NATIVE_SECTION_PROPERTIES_UNVERIFIED")
+        expected_shear = 5 * area / 6
+        for key in shear_fields:
+            value = props.get(key, expected_shear)
+            duplicate = section.get(key)
+            if (type(value) not in (int, float) or not math.isfinite(value)
+                    or not math.isclose(value, expected_shear, rel_tol=1e-12, abs_tol=0)
+                    or (duplicate is not None and (type(duplicate) not in (int, float)
+                        or not math.isfinite(duplicate) or duplicate != value))):
+                reject([f"{prefix}.properties.{key}" if key in props else f"{prefix}.{key}"],
+                       "Calibrated rectangular sections require Asy=Asz=5A/6",
+                       "PKPM_RECTANGULAR_SHEAR_AREA_UNSUPPORTED")
+        native_checked.update(shear_fields)
     unsupported = [f"{prefix}.properties.{key}" for key, value in props.items()
                    if value is not None and key not in legacy_geometry | native_checked]
     unsupported += [f"{prefix}.{key}" for key in ("A", "I", "Iy", "Iz", "Iyy", "Izz", "J", "Asy", "Asz")
