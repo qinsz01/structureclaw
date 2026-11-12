@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkAnswer, numbersInJson, numbersInText, traceModel } from '../src/evidence.ts';
+import { checkAnswer, numbersInJson, numbersInText, recordsInJson, recordsInText, supportConflicts, traceModel } from '../src/evidence.ts';
 import { cantilever } from './fixtures.ts';
 
 test('identifiers are not read as numbers', () => {
@@ -22,10 +22,21 @@ test('model numbers are traced to inputs, declared, or reported', () => {
   assert.equal(traceModel(moved, sources, [{ path: 'nodes[*].z', reason: 'two storeys of 3.6 m' }]).untraced.length, 0);
 });
 
-test('answer numbers must come from queries and run IDs must exist', () => {
+test('answer numbers must come from queries under the same ID, and run IDs must exist', () => {
   const queries = [{ runId: 'r1', id: 'q1', selection: {}, location: {}, component: 'uz', value: -0.0045, unit: 'm' }];
   const good = checkAnswer('{"runIds":["r1"],"quantities":[{"id":"q1","value":-0.0045,"unit":"m"}]}', queries, ['r1'], []);
-  assert.deepEqual([good.format, good.fromQueries, good.unbound.length, good.unknownRunIds.length], ['json', 1, 0, 0]);
+  assert.deepEqual([good.format, good.fromQueries, good.unbound.length, good.relabelled.length, good.unknownRunIds.length], ['json', 1, 0, 0, 0]);
   const bad = checkAnswer('```json\n{"runIds":["r9"],"quantities":[{"id":"q1","value":-0.0046,"unit":"m"}]}\n```', queries, ['r1'], []);
   assert.deepEqual([bad.unbound, bad.unknownRunIds], [['q1'], ['r9']]);
+  const renamed = checkAnswer('{"runIds":["r1"],"quantities":[{"id":"q-other","value":-0.0045,"unit":"m"}]}', queries, ['r1'], []);
+  assert.deepEqual(renamed.relabelled, [{ reported: 'q-other', queried: 'q1' }]);
+});
+
+test('restraints are compared with input rows that name the same node', () => {
+  const records = [
+    ...recordsInText('t1/input.md', '|a|0|0|[true, true, true, true, true, true]|\n|b|3|0|[false, true, true, true, true, true]|'),
+    ...recordsInJson('t1/input.json', { nodeTable: { rows: [['a', 0, 0, 0, true, true, true, true, true, true]] } }),
+  ];
+  const model = { nodes: [{ id: 'a', restraints: [true, true, true, true, true, true] }, { id: 'b', restraints: [true, true, true, true, true, true] }] };
+  assert.deepEqual(supportConflicts(model, records).map(item => [item.node, item.input[0], item.source]), [['b', false, 't1/input.md']]);
 });

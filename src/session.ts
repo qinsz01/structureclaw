@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { CallLog, type Message } from './llm.ts';
-import { Ledger, numbersInJson, numbersInText, type Assumption, type QueryRecord, type SourceNumber } from './evidence.ts';
+import { Ledger, numbersInJson, numbersInText, recordsInJson, recordsInText, type Assumption, type InputRecord, type QueryRecord, type SourceNumber } from './evidence.ts';
 import type { Json, Selection } from './engine.ts';
 
 export interface InputFile { name: string; path: string; sha256: string; bytes: number; kind: 'json' | 'text' | 'image' | 'binary' }
@@ -22,6 +22,7 @@ export class Session {
   readonly log: CallLog;
   files = new Map<string, InputFile>();
   sources: SourceNumber[] = [];
+  records: InputRecord[] = [];
   assumptions: Assumption[] = [];
   versions: ModelVersion[] = [];
   current?: number;
@@ -44,9 +45,33 @@ export class Session {
     mkdirSync(path.dirname(archived), { recursive: true });
     copyFileSync(file, archived);
     this.files.set(name, { name, path: archived, sha256, bytes: bytes.length, kind });
-    if (kind === 'json') this.sources.push(...numbersInJson(name, JSON.parse(bytes.toString('utf8'))));
-    if (kind === 'text') this.sources.push(...numbersInText(name, bytes.toString('utf8')));
+    if (kind === 'json' || kind === 'text') this.index(name, bytes.toString('utf8'));
     this.ledger.add('input', { name, sha256, bytes: bytes.length });
+  }
+
+  /** Numbers and named records available for tracing. Text is indexed line by line; a JSON body inside it is indexed as JSON too. */
+  private index(name: string, text: string) {
+    const json = (candidate: string) => {
+      try {
+        const parsed = JSON.parse(candidate);
+        return parsed !== null && typeof parsed === 'object' ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const whole = json(text);
+    if (whole) {
+      this.sources.push(...numbersInJson(name, whole));
+      this.records.push(...recordsInJson(name, whole));
+      return;
+    }
+    this.sources.push(...numbersInText(name, text));
+    this.records.push(...recordsInText(name, text));
+    const body = text.includes('{') ? json(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) : undefined;
+    if (body) {
+      this.sources.push(...numbersInJson(name, body));
+      this.records.push(...recordsInJson(name, body));
+    }
   }
 
   addUserText(text: string) {

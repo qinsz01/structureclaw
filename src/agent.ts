@@ -27,10 +27,11 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
         continue;
       }
       const check = checkAnswer(reply.content, session.queries, [...session.runs.keys()], session.sources);
-      if ((check.unbound.length || check.unknownRunIds.length) && !evidenceRetry) {
+      if ((check.unbound.length || check.relabelled.length || check.unknownRunIds.length) && !evidenceRetry) {
         evidenceRetry = true;
         session.messages.push({ role: 'user', content: 'Evidence check before your answer is accepted. '
           + (check.unbound.length ? `These quantities match no value returned by query_results: ${check.unbound.join(', ')}. ` : '')
+          + (check.relabelled.length ? `These quantities carry a different ID than the query that produced them: ${check.relabelled.map(item => `${item.reported} (queried as ${item.queried})`).join(', ')}. ` : '')
           + (check.unknownRunIds.length ? `These runIds do not exist: ${check.unknownRunIds.join(', ')}. ` : '')
           + 'Query or correct them, then give the final answer again in the required format.' });
         continue;

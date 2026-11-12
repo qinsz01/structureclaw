@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { ToolSpec } from './llm.ts';
 import type { Session } from './session.ts';
 import { ENGINES, analyze, convert, readValue, selectionsFor, validateModel, type Json, type Location } from './engine.ts';
-import { traceModel } from './evidence.ts';
+import { supportConflicts, traceModel } from './evidence.ts';
 import { modelHash } from '../engine/ts/model-record.ts';
 
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../skills');
@@ -104,12 +104,14 @@ const handlers: Record<string, Handler> = {
     session.saveVersion(version);
     session.current = version.version;
     const trace = traceModel(next, session.sources, session.assumptions);
+    const supports = supportConflicts(next, session.records);
     session.ledger.add('model', { version: version.version, hash: version.hash, valid, errors: errors.length, note,
-      trace: { ...trace, untraced: trace.untraced.length }, assumptions: session.assumptions });
+      trace: { ...trace, untraced: trace.untraced.length }, supportConflicts: supports, assumptions: session.assumptions });
     return {
       version: version.version, valid, errors: errors.slice(0, 15), stats, modelHash: version.hash.slice(0, 16),
       evidence: { numbers: trace.numbers, traced: trace.traced, declared: trace.declared, zero: trace.zero,
-        untracedCount: trace.untraced.length, untraced: trace.untraced.slice(0, 30) },
+        untracedCount: trace.untraced.length, untraced: trace.untraced.slice(0, 30),
+        ...(supports.length ? { supportConflicts: supports.slice(0, 10), note: 'These restraints differ from input rows for the same node. Fix them unless the task changed them.' } : {}) },
     };
   },
 

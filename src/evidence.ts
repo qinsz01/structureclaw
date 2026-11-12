@@ -30,6 +30,46 @@ export function numbersInJson(source: string, value: unknown, pointer = ''): Sou
   return [];
 }
 
+/** A row or object in the inputs that names an entity, e.g. a node table row. */
+export interface InputRecord { source: string; id: string; text: string }
+
+export function recordsInJson(source: string, value: unknown): InputRecord[] {
+  if (Array.isArray(value)) {
+    const own = typeof value[0] === 'string' && value.length > 1 ? [{ source, id: value[0], text: JSON.stringify(value) }] : [];
+    return [...own, ...value.flatMap(item => recordsInJson(source, item))];
+  }
+  if (value && typeof value === 'object') {
+    const id = (value as Record<string, unknown>).id;
+    const own = typeof id === 'string' ? [{ source, id, text: JSON.stringify(value) }] : [];
+    return [...own, ...Object.values(value).flatMap(item => recordsInJson(source, item))];
+  }
+  return [];
+}
+
+export function recordsInText(source: string, text: string): InputRecord[] {
+  return text.split('\n').flatMap(line => {
+    const cells = line.split('|').map(cell => cell.trim()).filter(Boolean);
+    return line.includes('|') && cells.length > 1 ? [{ source, id: cells[0], text: line }] : [];
+  });
+}
+
+export interface SupportConflict { node: string; model: boolean[]; input: boolean[]; source: string }
+
+/** Restraints are booleans, so number tracing cannot see them; compare them with input rows naming the same node. */
+export function supportConflicts(model: Record<string, any>, records: InputRecord[]): SupportConflict[] {
+  const conflicts: SupportConflict[] = [];
+  for (const node of model.nodes ?? []) {
+    const mine = Array.from({ length: 6 }, (_, index) => Boolean(node.restraints?.[index]));
+    const rows = records.filter(record => record.id === node.id)
+      .map(record => ({ source: record.source, flags: (record.text.match(/\b(true|false)\b/g) ?? []).map(flag => flag === 'true') }))
+      .filter(row => row.flags.length === 6);
+    if (!rows.length || rows.some(row => row.flags.every((flag, index) => flag === mine[index]))) continue;
+    const last = rows[rows.length - 1];
+    conflicts.push({ node: String(node.id), model: mine, input: last.flags, source: last.source });
+  }
+  return conflicts;
+}
+
 export interface Assumption { path: string; reason: string }
 
 export interface TraceReport {
@@ -89,6 +129,8 @@ export interface AnswerCheck {
   fromQueries: number;
   fromInputs: number;
   unbound: string[];
+  /** Reported under a different ID than the query that produced the value. */
+  relabelled: Array<{ reported: string; queried: string }>;
   unknownRunIds: string[];
 }
 
@@ -107,7 +149,7 @@ export function parseAnswerJson(text: string): Record<string, any> | undefined {
 /** Every reported quantity should equal a queried value (or an input value); every run ID should exist. */
 export function checkAnswer(text: string, queries: QueryRecord[], runIds: string[], sources: SourceNumber[]): AnswerCheck {
   const answer = parseAnswerJson(text);
-  const check: AnswerCheck = { format: answer ? 'json' : 'text', quantities: 0, fromQueries: 0, fromInputs: 0, unbound: [], unknownRunIds: [] };
+  const check: AnswerCheck = { format: answer ? 'json' : 'text', quantities: 0, fromQueries: 0, fromInputs: 0, unbound: [], relabelled: [], unknownRunIds: [] };
   if (!answer) return check;
   for (const id of answer.runIds ?? []) if (!runIds.includes(String(id))) check.unknownRunIds.push(String(id));
   for (const item of answer.quantities ?? []) {
@@ -115,8 +157,11 @@ export function checkAnswer(text: string, queries: QueryRecord[], runIds: string
     const value = Number(item?.value);
     const close = (query: QueryRecord) => Math.abs(query.value - value) <= 1e-6 * Math.abs(query.value) + 1e-12;
     const byId = queries.filter(query => query.id === item?.id);
-    if (byId.length ? byId.some(close) : queries.some(close)) check.fromQueries++;
-    else if (sources.some(source => same(source.value, value))) check.fromInputs++;
+    const match = byId.length ? byId.find(close) : queries.find(close);
+    if (match) {
+      check.fromQueries++;
+      if (!byId.length && match.id) check.relabelled.push({ reported: String(item?.id), queried: match.id });
+    } else if (sources.some(source => same(source.value, value))) check.fromInputs++;
     else check.unbound.push(String(item?.id));
   }
   return check;
