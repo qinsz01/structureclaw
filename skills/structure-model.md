@@ -37,7 +37,9 @@ For 3-D use `"dimension": "3d"` and omit `plane`. Set every `analysis_control` s
 
 ## Materials
 
-`{"id": "M1", "name": "Q355", "E": 206000, "G": 79230.77, "nu": 0.3, "rho": 7850, "grade": "Q355", "category": "steel"}`
+`{"id": "M1", "name": "Q355", "E": 206000, "G": 79230.77, "nu": 0.3, "rho": 7850, "category": "steel"}`
+
+Copy the fields the inputs give. Do not add labels they do not state, such as `grade`.
 
 `nu` is required and must be below 0.5. If only E and G are given, use nu = E/(2G) − 1 and declare it. `category` is steel, concrete, rebar or other; inputs often call it `type`, and it must be carried over.
 

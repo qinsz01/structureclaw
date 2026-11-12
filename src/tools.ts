@@ -106,6 +106,9 @@ const handlers: Record<string, Handler> = {
       if (!base) throw new Error('No current model to patch; pass a complete model first');
       next = applyPatch(structuredClone(base.model), typeof patch === 'string' ? JSON.parse(patch) : patch);
     }
+    // Empty load lists are part of a complete model even when a task has no loads or combinations.
+    next.load_cases ??= [];
+    next.load_combinations ??= [];
     for (const item of assumptions ?? []) {
       if (item && typeof item.path === 'string') session.assumptions.push({ path: item.path, reason: String(item.reason ?? '') });
     }
