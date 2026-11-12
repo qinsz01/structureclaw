@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { ToolSpec } from './llm.ts';
 import type { Session } from './session.ts';
 import { ENGINES, PY_DIR, SCRIPT_PYTHON, convert, readPath, readValue, runAnalysis, selectionsFor, validateModel, type Json, type Location, type Selection } from './engine.ts';
-import { supportConflicts, traceModel } from './evidence.ts';
+import { loadTotals, supportConflicts, traceModel } from './evidence.ts';
 import { modelHash } from '../engine/ts/model-record.ts';
 
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../skills');
@@ -129,6 +129,7 @@ const handlers: Record<string, Handler> = {
       stats: { nodes: count('nodes'), elements: count('elements'), materials: count('materials'), sections: count('sections'),
         loadCases: count('load_cases'), loadCombinations: count('load_combinations') },
       ...(sectionNotes.length ? { sectionNotes: sectionNotes.slice(0, 15) } : {}),
+      loadTotals: loadTotals(stored),
       evidence: { numbers: trace.numbers, traced: trace.traced, declared: trace.declared, zero: trace.zero,
         untracedCount: trace.untraced.length, untraced: trace.untraced.slice(0, 30),
         ...(supports.length ? { supportConflicts: supports.slice(0, 10), note: 'These restraints differ from input rows for the same node. Fix them unless the task changed them.' } : {}) },

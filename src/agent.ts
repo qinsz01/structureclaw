@@ -14,16 +14,22 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
   let llmCalls = 0;
   let toolCalls = 0;
   let evidenceRetry = false;
+  let retrying = false;
   while (llmCalls < maxCalls) {
-    const reply = await complete(llm, session.messages, TOOL_SPECS, session.log);
+    const reply = await complete(llm, session.messages, TOOL_SPECS, session.log, retrying ? llm.retryBody : undefined);
+    retrying = false;
     llmCalls++;
     reply.toolCalls.forEach((call, index) => { call.id ||= `call_${llmCalls}_${index}`; });
     session.messages.push({ role: 'assistant', content: reply.content || null, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls } : {}) });
 
     if (!reply.toolCalls.length) {
       if (reply.finishReason === 'length' || !reply.content.trim()) {
-        session.messages.push({ role: 'user', content: reply.finishReason === 'length'
-          ? 'Your reply hit the output limit. Continue, more concisely.' : 'Your reply was empty. Continue the task.' });
+        // Reasoning that fills the output limit sends nothing. The retry asks for one concrete step,
+        // and uses the configured retry fields, which can switch reasoning off for that one call.
+        retrying = reply.finishReason === 'length';
+        session.messages.push({ role: 'user', content: retrying
+          ? 'Your previous reply ran out of output space while you were still reasoning, so nothing was sent. Do not re-derive everything: take the next concrete step now as a tool call. A longer computation can go into a run_python script.'
+          : 'Your reply was empty. Continue the task.' });
         continue;
       }
       const check = checkAnswer(reply.content, session.queries, [...session.runs.keys()], session.sources);

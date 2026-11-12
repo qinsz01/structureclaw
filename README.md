@@ -38,8 +38,11 @@ npm run check && npm test
 Put the model settings in `llm.local.json` (ignored by git):
 
 ```json
-{ "baseUrl": "https://open.bigmodel.cn/api/paas/v4", "apiKey": "...", "model": "glm-5.3-flash" }
+{ "baseUrl": "https://open.bigmodel.cn/api/paas/v4", "apiKey": "...", "model": "glm-5.3-flash",
+  "retryBody": { "thinking": { "type": "disabled" } } }
 ```
+
+`retryBody` is optional: request fields for the one retry after a reply ran out of output while reasoning.
 
 Then run a case directory that holds `public/t1`, `public/t2`, …:
 

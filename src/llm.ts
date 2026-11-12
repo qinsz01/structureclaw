@@ -10,6 +10,8 @@ export interface LlmConfig {
   temperature?: number;
   /** Provider-specific request fields, e.g. { "thinking": { "type": "enabled" } }. */
   extraBody?: Record<string, unknown>;
+  /** Request fields for the retry after a reply ran out of output while reasoning, e.g. { "thinking": { "type": "disabled" } }. */
+  retryBody?: Record<string, unknown>;
   timeoutMs?: number;
 }
 
@@ -45,7 +47,7 @@ export class CallLog {
   }
 }
 
-export async function complete(config: LlmConfig, messages: Message[], tools: ToolSpec[], log?: CallLog): Promise<Completion> {
+export async function complete(config: LlmConfig, messages: Message[], tools: ToolSpec[], log?: CallLog, override: Record<string, unknown> = {}): Promise<Completion> {
   const body = {
     model: config.model,
     messages,
@@ -54,6 +56,7 @@ export async function complete(config: LlmConfig, messages: Message[], tools: To
     max_tokens: config.maxTokens ?? 32768,
     ...(config.temperature === undefined ? {} : { temperature: config.temperature }),
     ...config.extraBody,
+    ...override,
   };
   const started = Date.now();
   let lastError: unknown;

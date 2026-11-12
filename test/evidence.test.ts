@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkAnswer, numbersInJson, numbersInText, recordsInJson, recordsInText, supportConflicts, traceModel } from '../src/evidence.ts';
+import { checkAnswer, loadTotals, numbersInJson, numbersInText, recordsInJson, recordsInText, supportConflicts, traceModel } from '../src/evidence.ts';
 import { cantilever } from './fixtures.ts';
 
 test('identifiers are not read as numbers', () => {
@@ -48,4 +48,14 @@ test('restraints in a CSV table are read from named 0/1 columns', () => {
   assert.deepEqual(supportConflicts(swapped, records).map(item => item.input), [[true, true, true, true, false, true]]);
   const right = { nodes: [{ id: 'B2', restraints: [true, true, true, true, false, true] }] };
   assert.equal(supportConflicts(right, records).length, 0);
+});
+
+test('load totals add nodal loads and global line loads over their length', () => {
+  const model = {
+    nodes: [{ id: 'a', x: 0, y: 0, z: 0 }, { id: 'b', x: 4, y: 0, z: 3 }],
+    elements: [{ id: 'e', nodes: ['a', 'b'] }],
+    load_cases: [{ id: 'D', loads: [{ type: 'distributed', element: 'e', wz: -2 }, { type: 'nodal', node: 'b', fx: 3, fz: -1 },
+      { type: 'distributed', element: 'e', wz: -1, reference_frame: 'element-local' }] }],
+  };
+  assert.deepEqual(loadTotals(model), { D: { fx: 3, fy: 0, fz: -11, localLoads: 1 } });
 });

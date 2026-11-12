@@ -104,6 +104,36 @@ export function supportConflicts(model: Record<string, any>, records: InputRecor
   return conflicts;
 }
 
+/**
+ * Resultant of each load case in global axes (kN): nodal and point loads plus global line loads
+ * times their loaded length. Loads given in element-local axes are counted, not summed.
+ */
+export function loadTotals(model: Record<string, any>): Record<string, Record<string, number>> {
+  const nodes = new Map<string, any>((model.nodes ?? []).map((node: any) => [node.id, node]));
+  const elements = new Map<string, any>((model.elements ?? []).map((element: any) => [element.id, element]));
+  const length = (element: any) => {
+    const [a, b] = element.nodes.map((id: string) => nodes.get(id));
+    return a && b ? Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) : 0;
+  };
+  const round = (value: number) => Number(value.toPrecision(8));
+  const totals: Record<string, Record<string, number>> = {};
+  for (const loadCase of model.load_cases ?? []) {
+    const sum = { fx: 0, fy: 0, fz: 0, localLoads: 0 };
+    for (const load of loadCase.loads ?? []) {
+      if ((load.reference_frame ?? 'global') !== 'global') { sum.localLoads++; continue; }
+      if (load.type === 'distributed') {
+        const element = elements.get(load.element);
+        const span = element ? (load.end ?? length(element)) - (load.start ?? 0) : 0;
+        sum.fx += (load.wx ?? 0) * span; sum.fy += (load.wy ?? 0) * span; sum.fz += (load.wz ?? 0) * span;
+      } else {
+        sum.fx += load.fx ?? 0; sum.fy += load.fy ?? 0; sum.fz += load.fz ?? 0;
+      }
+    }
+    totals[loadCase.id] = { fx: round(sum.fx), fy: round(sum.fy), fz: round(sum.fz), ...(sum.localLoads ? { localLoads: sum.localLoads } : {}) };
+  }
+  return totals;
+}
+
 export interface Assumption { path: string; reason: string }
 
 export interface TraceReport {
