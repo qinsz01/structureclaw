@@ -1,11 +1,14 @@
 // The six tools. Each returns compact JSON text; read_input may also return images.
-import { readdirSync, readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ToolSpec } from './llm.ts';
 import type { Session } from './session.ts';
-import { ENGINES, convert, readPath, readValue, runAnalysis, selectionsFor, validateModel, type Json, type Location, type Selection } from './engine.ts';
+import { ENGINES, PY_DIR, SCRIPT_PYTHON, convert, readPath, readValue, runAnalysis, selectionsFor, validateModel, type Json, type Location, type Selection } from './engine.ts';
 import { supportConflicts, traceModel } from './evidence.ts';
 import { modelHash } from '../engine/ts/model-record.ts';
 
@@ -60,6 +63,10 @@ export const TOOL_SPECS: ToolSpec[] = [
       },
     },
   }, ['items']),
+  spec('run_python', 'Run a Python script for bulk work: generating models or loads, many analyses, envelopes over results, design searches. The script can `import sclaw` (see the scripting reference); its write_model, run_analysis and query calls are recorded exactly like tool calls. Printed output is returned.', {
+    code: { type: 'string', description: 'Python 3 source' },
+    timeoutS: { type: 'integer', description: 'Default 600, at most 3600' },
+  }, ['code']),
 ];
 
 function spec(name: string, description: string, properties: Json, required: string[]): ToolSpec {
@@ -195,7 +202,91 @@ const handlers: Record<string, Handler> = {
     session.ledger.add('query', { runId: id, values });
     return { runId: id, modelVersion: run.modelVersion, values };
   },
+
+  async run_python({ code, timeoutS = 600 }, session) {
+    return runScript(String(code), Math.min(Math.max(Number(timeoutS) || 600, 1), 3600), session);
+  },
 };
+
+/** Reachable only from scripts, through the sclaw helper. */
+const scriptHandlers: Record<string, Handler> = {
+  async locate_input({ name }, session) {
+    const file = findFile(session, String(name));
+    session.ledger.add('read', { name: file.name, sha256: file.sha256, by: 'script' });
+    return { path: file.path };
+  },
+  async get_model({ version }, session) {
+    const found = version === undefined ? session.model() : session.versions.find(item => item.version === Number(version));
+    if (!found) throw new Error('No such model version');
+    return { version: found.version, valid: found.valid, model: found.model };
+  },
+  async get_results({ runId }, session) {
+    const run = session.runs.get(String(runId));
+    if (!run) throw new Error(`Unknown runId ${runId}`);
+    return { results: run.archive.results };
+  },
+};
+
+const tail = (text: string, limit: number) => text.length > limit ? `…[earlier output trimmed]\n${text.slice(-limit)}` : text;
+
+/**
+ * Runs model-written Python. A local endpoint guarded by a one-time token dispatches the sclaw
+ * helper's calls to the same handlers as tool calls, so a script's models, runs and queries are
+ * recorded like any others. The code and its output are kept in the session; secrets are not
+ * passed in the environment. Network access is not isolated.
+ */
+async function runScript(code: string, timeoutS: number, session: Session): Promise<Json> {
+  const scripts = path.join(session.dir, 'scripts');
+  const work = path.join(session.dir, 'work');
+  mkdirSync(scripts, { recursive: true });
+  mkdirSync(work, { recursive: true });
+  const name = `${String(readdirSync(scripts).filter(item => item.endsWith('.py')).length + 1).padStart(3, '0')}`;
+  const file = path.join(scripts, `${name}.py`);
+  writeFileSync(file, code);
+  const token = randomUUID();
+  const before = { runs: new Set(session.runs.keys()), versions: session.versions.length, queries: session.queries.length };
+
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    let reply: Json;
+    try {
+      if (request.headers['x-sclaw-token'] !== token) throw new Error('Bad token');
+      const { tool, args } = JSON.parse(body);
+      const handler = scriptHandlers[tool] ?? (tool === 'run_python' ? undefined : handlers[tool]);
+      if (!handler) throw new Error(`Unknown tool ${tool}`);
+      reply = { result: await handler(args ?? {}, session) };
+    } catch (error) {
+      reply = { error: (error as Error).message };
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify(reply));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const env: Record<string, string> = Object.fromEntries(Object.entries(process.env)
+    .filter((entry): entry is [string, string] => entry[1] !== undefined && !/KEY|TOKEN|SECRET|PASSWORD/i.test(entry[0])));
+  const started = Date.now();
+  const outcome = await new Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }>(resolve => {
+    const child = spawn(SCRIPT_PYTHON, [file], { cwd: work, windowsHide: true, env: { ...env, PYTHONPATH: PY_DIR,
+      PYTHONIOENCODING: 'utf-8', SCLAW_RPC_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, SCLAW_RPC_TOKEN: token } });
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutS * 1000);
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('error', error => { stderr += String(error); });
+    child.on('close', exitCode => { clearTimeout(timer); resolve({ exitCode, stdout, stderr, timedOut }); });
+  });
+  server.close();
+  writeFileSync(path.join(scripts, `${name}.out.txt`), `${outcome.stdout}\n--- stderr ---\n${outcome.stderr}`);
+  const runs = [...session.runs.keys()].filter(id => !before.runs.has(id));
+  const versions = session.versions.slice(before.versions).map(item => item.version);
+  session.ledger.add('script', { file: `scripts/${name}.py`, sha256: createHash('sha256').update(code).digest('hex'), exitCode: outcome.exitCode,
+    timedOut: outcome.timedOut, durationMs: Date.now() - started, runs, modelVersions: versions, queries: session.queries.length - before.queries });
+  return { exitCode: outcome.exitCode, timedOut: outcome.timedOut, seconds: (Date.now() - started) / 1000, runs, modelVersions: versions,
+    stdout: tail(outcome.stdout, 10_000), stderr: tail(outcome.stderr, 4_000) };
+}
 
 export async function runTool(name: string, rawArgs: string, session: Session): Promise<ToolOutput> {
   const handler = handlers[name];

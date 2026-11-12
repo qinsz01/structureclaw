@@ -7,9 +7,13 @@ import { enrichResultData, queryPhysicalResponse } from '../engine/ts/result-dat
 import { contentHash, modelHash } from '../engine/ts/model-record.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PYTHON = process.env.SCLAW_PYTHON ?? path.join(ROOT, '.venv/bin/python');
+const VENV_PYTHON = path.join(ROOT, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
+// SCLAW_PYTHON may be the benchmark's capture launcher; scripts run on the plain interpreter.
+const PYTHON = process.env.SCLAW_PYTHON ?? VENV_PYTHON;
+export const SCRIPT_PYTHON = process.env.SCLAW_SCRIPT_PYTHON ?? process.env.SCLAW_BENCH_PYTHON ?? VENV_PYTHON;
+export const PY_DIR = path.join(ROOT, 'src/py');
 const ANALYSIS_WORKER = path.join(ROOT, 'engine/python/agent-skills/analysis/runtime/worker.py');
-const NORMALIZE = path.join(ROOT, 'src/py/normalize.py');
+const NORMALIZE = path.join(PY_DIR, 'normalize.py');
 
 export type Json = Record<string, any>;
 export const ENGINES: Record<string, string> = { opensees: 'builtin-opensees', pkpm: 'builtin-pkpm', yjk: 'builtin-yjk' };

@@ -7,6 +7,7 @@ Tools
 - restore_model: make an earlier version current again.
 - run_analysis: solve the current model. Returns an immutable runId.
 - query_results: read displacements, reactions and member section forces from a run.
+- run_python: run a Python script that uses the same tools through `sclaw`, for bulk work such as many loads, many analyses, envelopes or design searches. Read the "scripting" reference first.
 
 Working rules
 1. Read the task and every relevant attachment first. Use the given values exactly; never replace them with textbook or remembered values.
