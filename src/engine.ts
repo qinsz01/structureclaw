@@ -17,7 +17,7 @@ export interface Selection { key: string; kind: 'case' | 'combination' | 'analys
 
 function callWorker(worker: string, payload: Json, env: Record<string, string> = {}, timeoutMs = 15 * 60_000): Promise<Json> {
   return new Promise((resolve, reject) => {
-    const child = spawn(PYTHON, [worker], { env: { ...process.env, ...env, PYTHONIOENCODING: 'utf-8' } });
+    const child = spawn(PYTHON, [worker], { env: { ...process.env, ...env, PYTHONIOENCODING: 'utf-8' }, windowsHide: true });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
@@ -77,26 +77,58 @@ function capabilityStatus(result: Json, data: Json): string {
   return partial ? 'partial' : 'complete';
 }
 
+const failure = (reply: Json): Json => ({ success: false, error_code: reply.errorCode, message: reply.message, detail: reply.detail, data: {} });
+
+/**
+ * PKPM and YJK solve every needed source case in one native job; each requested case or
+ * combination is then taken from the job's native result set, as the original runtime did.
+ */
+async function commercialResults(model: Json, engineId: string, type: string, base: Json, selections: Selection[], env: Record<string, string>): Promise<Json[]> {
+  const sourceCases = [...new Set(selections.flatMap(selection => selection.kind === 'case' ? [selection.id]
+    : Object.keys(model.load_combinations.find((item: Json) => item.id === selection.id).factors)))];
+  const reply = await callWorker(ANALYSIS_WORKER, { action: 'analyze', input: { type, model, engineId,
+    parameters: { ...base, loadCaseIds: sourceCases, _internalResultSelections: selections } } }, env);
+  const native: Json = reply.ok ? reply.data : failure(reply);
+  const set = native.data?.nativeResultSet;
+  return selections.map((selection, index) => {
+    if (native.success === false) return structuredClone(native);
+    const entry = set?.results?.[selection.key];
+    if (set?.schema !== 'sclaw-native-result-set/v1' || typeof entry?.success !== 'boolean') {
+      return { success: false, error_code: 'NATIVE_RESULT_SET_INCOMPLETE', message: `Missing native result: ${selection.key}`, data: {} };
+    }
+    const { data: _batch, ...envelope } = native;
+    const result: Json = { ...structuredClone(envelope), ...structuredClone(entry), meta: native.meta };
+    const chosen = result.data?.selectedResult ?? {};
+    if (entry.success && (chosen.id !== selection.id || chosen.kind !== selection.kind)) throw new Error('NATIVE_RESULT_SELECTION_MISMATCH');
+    if (index === 0 && result.data) Object.assign(result.data, { caseResults: native.data.caseResults, envelopeTables: native.data.envelopeTables });
+    return result;
+  });
+}
+
 /**
  * Solves one request and returns its immutable run record, in the archive format the
- * benchmark's evidence tools read. Each load case or combination is a separate engine call.
- * When SCLAW_BENCH_CAPTURE_ROOT is set, each run's worker captures go to <root>/<runId>.
+ * benchmark's evidence tools read. For OpenSees each load case or combination is a separate
+ * engine call. When SCLAW_BENCH_CAPTURE_ROOT is set, each run's worker captures go to <root>/<runId>.
  */
 export async function runAnalysis(model: Json, engineId: string, type: string, parameters: Json, selections: Selection[], runId: string): Promise<Json> {
-  if (engineId !== ENGINES.opensees) throw new Error(`${engineId} needs the Windows native host, which this prototype does not connect yet`);
   const startedAt = new Date().toISOString();
   const fingerprint = modelHash(model);
   const settingsHash = contentHash({ type, engineId, parameters });
   const captureRoot = process.env.SCLAW_BENCH_CAPTURE_ROOT;
+  const env: Record<string, string> = captureRoot ? { SCLAW_BENCH_CAPTURE_ROOT: path.join(captureRoot, runId) } : {};
   const { loadCaseIds: _cases, loadCombinationIds: _combinations, ...base } = parameters;
+  const commercial = engineId !== ENGINES.opensees && selections.every(selection => selection.kind !== 'analysis');
+  const native = commercial ? await commercialResults(model, engineId, type, base, selections, env) : [];
   const results: Record<string, Json> = {};
-  for (const selection of selections) {
+  for (const [index, selection] of selections.entries()) {
     const effective = selection.kind === 'case' ? { ...base, loadCaseIds: [selection.id] }
       : selection.kind === 'combination' ? { ...base, loadCombinationId: selection.id } : base;
-    const reply = await callWorker(ANALYSIS_WORKER, { action: 'analyze', input: { type, model, parameters: effective, engineId } },
-      captureRoot ? { SCLAW_BENCH_CAPTURE_ROOT: path.join(captureRoot, runId) } : {});
-    const result: Json = reply.ok ? reply.data
-      : { success: false, error_code: reply.errorCode, message: reply.message, detail: reply.detail, data: {} };
+    let result: Json;
+    if (commercial) result = native[index];
+    else {
+      const reply = await callWorker(ANALYSIS_WORKER, { action: 'analyze', input: { type, model, parameters: effective, engineId } }, env);
+      result = reply.ok ? reply.data : failure(reply);
+    }
     result.meta = { ...result.meta, runId, modelHash: fingerprint, settingsHash, effectiveParameters: effective, requestParameters: parameters };
     const data = result.success === false ? result.data ?? {} : enrichResultData(model, result, selection as unknown as Json);
     results[selection.key] = { ...result, data, selection, executionStatus: executionStatus(result), capabilityStatus: capabilityStatus(result, data), meta: result.meta };
