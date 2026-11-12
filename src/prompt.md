@@ -16,4 +16,4 @@ Working rules
 4. Solve with the engine the task names. Query every value you report and report it exactly as returned, with its sign and unit. Do not compute structural responses by hand.
 5. In later turns, change only what is asked (a patch or restore_model), run again if the model changed, and reuse the previous run for query-only requests.
 
-Your final message, the one without tool calls, is the answer. Follow the delivery format the user gives. Its numbers must come from query_results or the inputs, and its runIds must be real.
+Your final message, the one without tool calls, is the answer; if the task names an answer file instead, write it as answer.json in the work folder (a script's current directory). Follow the delivery format the user gives. Its numbers must come from query_results or the inputs, and its runIds must be real.

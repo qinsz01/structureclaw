@@ -47,15 +47,25 @@ for (const turn of turns) {
     + `Current workspace files: ${names.map(name => `${turn}/${name}`).join(', ')}.\n\n${delivery}`;
   const started = Date.now();
   const runsBefore = new Set(session.runs.keys());
+  const written = path.join(out, 'work', 'answer.json');
+  const writtenBefore = existsSync(written) ? readFileSync(written, 'utf8') : undefined;
   const result = await runTurn(session, llm, message, maxCalls);
   const turnDir = path.join(out, 'turns', turn);
   mkdirSync(turnDir, { recursive: true });
   writeFileSync(path.join(turnDir, 'answer.txt'), result.answer);
   // The delivery format is one JSON object; keep its exact text when the reply wraps it in prose.
-  const json = answerJsonText(result.answer);
+  // A task may instead name an answer file, which a script writes to the work folder during the turn.
+  let json = answerJsonText(result.answer);
+  let answerSource = json === undefined ? undefined : 'final message';
+  // Compared by content: file times on a network share are not reliable against this clock.
+  const text = existsSync(written) ? readFileSync(written, 'utf8') : undefined;
+  if (json === undefined && text !== undefined && text !== writtenBefore) {
+    if (answerJsonText(text) === text.trim()) [json, answerSource] = [text.trim(), 'work/answer.json'];
+  }
   if (json !== undefined) writeFileSync(path.join(turnDir, 'answer.json'), json);
+  session.ledger.add('delivery', { turn, answerSource: answerSource ?? 'none' });
   const runIds = [...session.runs.keys()].filter(id => !runsBefore.has(id));
-  writeFileSync(path.join(turnDir, 'result.json'), JSON.stringify({ ...result, answer: undefined, runIds, seconds: (Date.now() - started) / 1000 }, null, 2));
+  writeFileSync(path.join(turnDir, 'result.json'), JSON.stringify({ ...result, answer: undefined, answerSource, runIds, seconds: (Date.now() - started) / 1000 }, null, 2));
   console.log(`${turn}: ${result.llmCalls} LLM calls, ${result.toolCalls} tool calls, ${Math.round((Date.now() - started) / 1000)} s, `
     + `${result.check.quantities} quantities (${result.check.fromQueries} from queries, ${result.check.unbound.length} unbound)`);
 }
