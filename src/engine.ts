@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { enrichResultData, queryPhysicalResponse } from '../engine/ts/result-data.ts';
+import { contentHash, modelHash } from '../engine/ts/model-record.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PYTHON = process.env.SCLAW_PYTHON ?? path.join(ROOT, '.venv/bin/python');
@@ -14,9 +15,9 @@ export type Json = Record<string, any>;
 export const ENGINES: Record<string, string> = { opensees: 'builtin-opensees', pkpm: 'builtin-pkpm', yjk: 'builtin-yjk' };
 export interface Selection { key: string; kind: 'case' | 'combination' | 'analysis'; id: string }
 
-function callWorker(worker: string, payload: Json, timeoutMs = 15 * 60_000): Promise<Json> {
+function callWorker(worker: string, payload: Json, env: Record<string, string> = {}, timeoutMs = 15 * 60_000): Promise<Json> {
   return new Promise((resolve, reject) => {
-    const child = spawn(PYTHON, [worker], { env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    const child = spawn(PYTHON, [worker], { env: { ...process.env, ...env, PYTHONIOENCODING: 'utf-8' } });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
@@ -37,7 +38,7 @@ function callWorker(worker: string, payload: Json, timeoutMs = 15 * 60_000): Pro
 }
 
 export async function validateModel(model: Json): Promise<{ valid: boolean; errors: string[]; stats?: Json }> {
-  const reply = await callWorker(PROTOCOL_WORKER, { action: 'validate', input: { model } }, 120_000);
+  const reply = await callWorker(PROTOCOL_WORKER, { action: 'validate', input: { model } }, {}, 120_000);
   if (reply.ok) return { valid: true, errors: [], stats: reply.data.stats };
   const detail = Array.isArray(reply.detail) ? reply.detail : [];
   const errors = detail.length
@@ -60,20 +61,52 @@ export function selectionsFor(model: Json, loadCases?: string[], combinations?: 
   return selections.length ? selections : [{ key: 'analysis:default', kind: 'analysis', id: 'default' }];
 }
 
-/** Runs one engine call per selection, as the original runtime did for Python engines. */
-export async function analyze(model: Json, engineId: string, type: string, selections: Selection[]): Promise<Record<string, Json>> {
+function executionStatus(result: Json): string {
+  if (result.success !== false) return 'completed';
+  const code = String(result.error_code ?? '');
+  if (/ENGINE_UNAVAILABLE|SDK_UNAVAILABLE|SOLVER_UNAVAILABLE|NOT_INSTALLED|LICENSE|ENVIRONMENT/.test(code)) return 'environment_unavailable';
+  if (/UNSUPPORTED|NOT_SUPPORTED|UNVERIFIED/.test(code)) return 'unsupported';
+  if (/MISSING|REQUIRED|INVALID_MODEL|INPUT_INVALID|INSUFFICIENT/.test(code)) return 'insufficient_data';
+  return 'failed';
+}
+
+function capabilityStatus(result: Json, data: Json): string {
+  if (result.success === false) return 'unavailable';
+  const partial = data.status === 'partial' || data.status === 'preliminary' || data.isPreliminary === true
+    || data.missingCapabilities?.length > 0 || data.missingInputs?.length > 0;
+  return partial ? 'partial' : 'complete';
+}
+
+/**
+ * Solves one request and returns its immutable run record, in the archive format the
+ * benchmark's evidence tools read. Each load case or combination is a separate engine call.
+ * When SCLAW_BENCH_CAPTURE_ROOT is set, each run's worker captures go to <root>/<runId>.
+ */
+export async function runAnalysis(model: Json, engineId: string, type: string, parameters: Json, selections: Selection[], runId: string): Promise<Json> {
   if (engineId !== ENGINES.opensees) throw new Error(`${engineId} needs the Windows native host, which this prototype does not connect yet`);
+  const startedAt = new Date().toISOString();
+  const fingerprint = modelHash(model);
+  const settingsHash = contentHash({ type, engineId, parameters });
+  const captureRoot = process.env.SCLAW_BENCH_CAPTURE_ROOT;
   const results: Record<string, Json> = {};
   for (const selection of selections) {
-    const parameters = selection.kind === 'case' ? { loadCaseIds: [selection.id] }
+    const effective = selection.kind === 'case' ? { loadCaseIds: [selection.id] }
       : selection.kind === 'combination' ? { loadCombinationId: selection.id } : {};
-    const reply = await callWorker(ANALYSIS_WORKER, { action: 'analyze', input: { type, model, parameters, engineId } });
-    const response: Json = reply.ok ? reply.data
+    const reply = await callWorker(ANALYSIS_WORKER, { action: 'analyze', input: { type, model, parameters: effective, engineId } },
+      captureRoot ? { SCLAW_BENCH_CAPTURE_ROOT: path.join(captureRoot, runId) } : {});
+    const result: Json = reply.ok ? reply.data
       : { success: false, error_code: reply.errorCode, message: reply.message, detail: reply.detail, data: {} };
-    const data = response.success === false ? response.data ?? {} : enrichResultData(model, response, selection as unknown as Json);
-    results[selection.key] = { ...response, data, selection };
+    result.meta = { ...result.meta, runId, modelHash: fingerprint, settingsHash, effectiveParameters: effective, requestParameters: parameters };
+    const data = result.success === false ? result.data ?? {} : enrichResultData(model, result, selection as unknown as Json);
+    results[selection.key] = { ...result, data, selection, executionStatus: executionStatus(result), capabilityStatus: capabilityStatus(result, data), meta: result.meta };
   }
-  return results;
+  const success = Object.values(results).every(item => item.success !== false);
+  const request = { type, engineId, model, parameters };
+  return {
+    runId, requestHash: contentHash(request), startedAt, completedAt: new Date().toISOString(), modelHash: fingerprint, settingsHash,
+    request, selections, results, selectedResultKey: selections[0].key, executionStatus: success ? 'completed' : 'incomplete',
+    capabilityStatus: Object.values(results).every(item => item.capabilityStatus === 'complete') ? 'complete' : 'partial', success,
+  };
 }
 
 const DISPLACEMENTS = ['ux', 'uy', 'uz', 'rx', 'ry', 'rz'];

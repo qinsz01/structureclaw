@@ -2,17 +2,16 @@
 // persisted under a single directory so the whole trail can be audited.
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { CallLog, type Message } from './llm.ts';
 import { Ledger, numbersInJson, numbersInText, recordsInJson, recordsInText, type Assumption, type InputRecord, type QueryRecord, type SourceNumber } from './evidence.ts';
-import type { Json, Selection } from './engine.ts';
+import type { Json } from './engine.ts';
 
 export interface InputFile { name: string; path: string; sha256: string; bytes: number; kind: 'json' | 'text' | 'image' | 'binary' }
 export interface ModelVersion { version: number; model: Json; hash: string; valid: boolean; errors: string[]; note?: string }
-export interface RunRecord {
-  runId: string; createdAt: string; modelVersion: number; modelHash: string;
-  engineId: string; type: string; selections: Selection[]; results: Record<string, Json>;
-}
+/** `archive` is the immutable run record from engine.runAnalysis; `modelVersion` is the session version it solved. */
+export interface RunRecord { modelVersion: number; archive: Json }
 
 const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
 const TEXT = /\.(txt|md|csv|tsv|ya?ml|xml|svg|dxf)$/i;
@@ -88,9 +87,12 @@ export class Session {
     writeFileSync(path.join(this.dir, 'models', `v${version.version}.json`), JSON.stringify(version.model, null, 2));
   }
 
+  /** Each run is written once, as runs/<runId>/run.json.gz, the archive layout the benchmark reads. */
   saveRun(run: RunRecord) {
-    this.runs.set(run.runId, run);
-    writeFileSync(path.join(this.dir, 'runs', `${run.runId}.json`), JSON.stringify(run));
+    const runId = run.archive.runId;
+    this.runs.set(runId, run);
+    mkdirSync(path.join(this.dir, 'runs', runId));
+    writeFileSync(path.join(this.dir, 'runs', runId, 'run.json.gz'), gzipSync(JSON.stringify(run.archive)), { flag: 'wx' });
   }
 
   saveTranscript() {

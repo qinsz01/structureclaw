@@ -1,0 +1,80 @@
+// Writes the benchmark's collected-session inventories for cases run with bench/run.sh, so the
+// frozen publish_capture_v32 and evaluate-v33 tools can read them unchanged.
+// Usage: tsx bench/collect.ts <collection-dir> --edition <edition-dir>
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { positionals, values } = parseArgs({ allowPositionals: true, options: { edition: { type: 'string' } } });
+if (!positionals[0] || !values.edition) throw new Error('Usage: tsx bench/collect.ts <collection-dir> --edition <edition-dir>');
+const collection = path.resolve(positionals[0]);
+const edition = path.resolve(values.edition);
+const ENGINES: Record<string, string> = { 'builtin-opensees': 'OpenSees', 'builtin-pkpm': 'PKPM', 'builtin-yjk': 'YJK' };
+
+const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
+const json = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
+const describe = (file: string) => ({ path: path.relative(collection, file).split(path.sep).join('/'), sha256: sha(readFileSync(file)) });
+function write(relative: string, value: unknown) {
+  const file = path.join(collection, relative);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
+  return describe(file);
+}
+
+const cases = readdirSync(path.join(collection, 'cases')).sort();
+const settings = cases.map(name => json(path.join(collection, 'cases', name, 'session', 'settings.json')));
+const fields = ['sutCommit', 'sutDirty', 'model', 'endpointHost', 'maxTokens', 'extraBody', 'maxCallsPerTurn', 'promptSha256', 'skillsSha256'];
+const spec = Object.fromEntries(fields.map(field => [field, settings[0][field]]));
+for (const [index, item] of settings.entries()) {
+  for (const field of fields) {
+    if (JSON.stringify(item[field]) !== JSON.stringify(spec[field])) throw new Error(`${cases[index]} ran with a different ${field}`);
+  }
+}
+if (spec.sutDirty) throw new Error('Sessions ran from uncommitted code; commit first so the collection names its exact source');
+
+const worker = readFileSync(path.join(ROOT, 'engine/python/agent-skills/analysis/runtime/worker.py'));
+const wrapper = readFileSync(path.join(collection, 'collector/capture_structureclaw_worker_v32.py'));
+const sourceManifest = write('source-manifest.json', {
+  kind: 'research300-native-source-manifest',
+  sutCommit: spec.sutCommit,
+  files: [
+    // The publisher finds the pinned worker by its original StructureClaw path. The bytes are the same file.
+    { path: 'backend/src/agent-skills/analysis/runtime/worker.py', sha256: sha(worker), actualPath: 'engine/python/agent-skills/analysis/runtime/worker.py' },
+    { path: 'collector/capture_structureclaw_worker_v32.py', sha256: sha(wrapper) },
+  ],
+  instrumentation: { captureWorkerSha256: sha(wrapper) },
+});
+const executionSpec = write('execution-spec.json', { kind: 'structureclaw-next-execution-spec', inputProtocol: 'verbatim-public-v3.2', ...spec });
+
+const manifestBytes = readFileSync(path.join(edition, 'manifest.json'));
+const manifest = JSON.parse(manifestBytes.toString('utf8'));
+for (const name of cases) {
+  const entry = manifest.cases.find((item: { id: string }) => item.id === name);
+  if (!entry) throw new Error(`${name} is not in the edition`);
+  const caseDir = path.join(collection, 'cases', name);
+  const turns = entry.turns.filter((turn: { id: string }) => existsSync(path.join(caseDir, 'session/turns', turn.id, 'result.json'))).map((turn: { id: string }) => {
+    const turnDir = path.join(caseDir, 'session/turns', turn.id);
+    const answer = path.join(turnDir, 'answer.json');
+    const attempts = json(path.join(turnDir, 'result.json')).runIds.map((runId: string) => {
+      const archive = path.join(caseDir, 'session/runs', runId, 'run.json.gz');
+      const record = JSON.parse(gunzipSync(readFileSync(archive)).toString('utf8'));
+      const captureDir = path.join(caseDir, 'captures', runId);
+      const captures = existsSync(captureDir) ? readdirSync(captureDir).sort().map(id => describe(path.join(captureDir, id, 'capture.json'))) : [];
+      return { attemptId: runId, status: record.success ? 'succeeded' : 'failed', engine: ENGINES[record.request.engineId], archive: describe(archive), captures };
+    });
+    return {
+      caseId: name, turnId: turn.id, captureComplete: true, environmentStatus: 'ready',
+      candidateStatus: existsSync(answer) ? 'completed' : 'candidate_failed', ...(existsSync(answer) ? { answer: describe(answer) } : {}), attempts,
+    };
+  });
+  write(`inventories/${name}.json`, {
+    kind: 'research300-v3-collected-session', schemaVersion: 1, editionManifestSha256: sha(manifestBytes),
+    inputProtocol: 'verbatim-public-v3.2', sutCommit: spec.sutCommit, executionSpecificationSha256: executionSpec.sha256,
+    sourceManifest, turns,
+  });
+}
+console.log(`${cases.length} inventories written to ${path.join(collection, 'inventories')}`);

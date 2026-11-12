@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze, readValue, selectionsFor, validateModel } from '../src/engine.ts';
+import { readValue, runAnalysis, selectionsFor, validateModel } from '../src/engine.ts';
 import { cantilever } from './fixtures.ts';
 
 test('a valid model passes and a broken reference is reported', async () => {
@@ -15,9 +15,11 @@ test('a valid model passes and a broken reference is reported', async () => {
 test('cantilever tip deflection and root forces match the closed form', async () => {
   const selections = selectionsFor(cantilever);
   assert.deepEqual(selections.map(item => item.key), ['case:P']);
-  const results = await analyze(cantilever, 'builtin-opensees', 'static', selections);
-  const result = results['case:P'];
-  assert.notEqual(result.success, false);
+  const archive = await runAnalysis(cantilever, 'builtin-opensees', 'static', {}, selections, '00000000-0000-4000-8000-000000000001');
+  assert.equal(archive.success, true);
+  const result = archive.results['case:P'];
+  assert.deepEqual([result.meta.runId, result.meta.modelHash, archive.selectedResultKey], [archive.runId, archive.modelHash, 'case:P']);
+  assert.deepEqual(result.meta.effectiveParameters, { loadCaseIds: ['P'] });
   const tip = readValue(cantilever, result, { kind: 'node', id: 'b' }, 'uz');
   assert.ok(Math.abs(tip.value + 0.0045) < 1e-9, `uz = ${tip.value}`);
   assert.equal(tip.unit, 'm');

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ToolSpec } from './llm.ts';
 import type { Session } from './session.ts';
-import { ENGINES, analyze, convert, readValue, selectionsFor, validateModel, type Json, type Location } from './engine.ts';
+import { ENGINES, convert, readValue, runAnalysis, selectionsFor, validateModel, type Json, type Location } from './engine.ts';
 import { supportConflicts, traceModel } from './evidence.ts';
 import { modelHash } from '../engine/ts/model-record.ts';
 
@@ -130,10 +130,11 @@ const handlers: Record<string, Handler> = {
     const engineId = ENGINES[String(engine)];
     if (!engineId) throw new Error(`Unknown engine ${engine}`);
     const selections = selectionsFor(current.model, loadCases, combinations);
+    const parameters = { ...(loadCases ? { loadCaseIds: loadCases } : {}), ...(combinations ? { loadCombinationIds: combinations } : {}) };
     const runId = randomUUID();
-    const results = await analyze(current.model, engineId, String(type), selections);
-    session.saveRun({ runId, createdAt: new Date().toISOString(), modelVersion: current.version, modelHash: current.hash,
-      engineId, type: String(type), selections, results });
+    const archive = await runAnalysis(current.model, engineId, String(type), parameters, selections, runId);
+    session.saveRun({ modelVersion: current.version, archive });
+    const results: Record<string, Json> = archive.results;
     const outcome = selections.map(({ key }) => ({ key, success: results[key].success !== false,
       ...(results[key].success === false ? { error: `${results[key].error_code}: ${results[key].message}` } : {}) }));
     const execution = Object.values(results).find(result => result.data?.execution)?.data.execution ?? {};
@@ -148,25 +149,25 @@ const handlers: Record<string, Handler> = {
     if (!run) throw new Error(runId ? `Unknown runId ${runId}` : 'No runs yet');
     if (!Array.isArray(items) || !items.length) throw new Error('items must be a non-empty array');
     if (items.length > 300) throw new Error('At most 300 items per call');
-    const model = session.versions.find(item => item.version === run.modelVersion)!.model;
+    const { runId: id, request, selections, results } = run.archive;
     const values = items.map((item: Json) => {
       try {
-        const selection = item.selection ?? (run.selections.length === 1 ? run.selections[0] : undefined);
-        if (!selection) throw new Error(`selection required; this run has ${run.selections.map(s => s.key).join(', ')}`);
-        const result = run.results[`${selection.kind}:${selection.id}`];
+        const selection = item.selection ?? (selections.length === 1 ? selections[0] : undefined);
+        if (!selection) throw new Error(`selection required; this run has ${selections.map((s: Json) => s.key).join(', ')}`);
+        const result = results[`${selection.kind}:${selection.id}`];
         if (!result) throw new Error(`Run has no ${selection.kind}:${selection.id}`);
         if (result.success === false) throw new Error(`That selection failed: ${result.message}`);
-        const raw = readValue(model, result, item.location as Location, String(item.component));
+        const raw = readValue(request.model, result, item.location as Location, String(item.component));
         const { value, unit } = convert(raw.value, raw.unit, item.unit);
-        session.queries.push({ runId: run.runId, id: item.id, selection: { kind: selection.kind, id: selection.id },
+        session.queries.push({ runId: id, id: item.id, selection: { kind: selection.kind, id: selection.id },
           location: item.location, component: item.component, value, unit });
         return { id: item.id, value, unit };
       } catch (error) {
         return { id: item.id, error: (error as Error).message };
       }
     });
-    session.ledger.add('query', { runId: run.runId, values });
-    return { runId: run.runId, modelVersion: run.modelVersion, values };
+    session.ledger.add('query', { runId: id, values });
+    return { runId: id, modelVersion: run.modelVersion, values };
   },
 };
 

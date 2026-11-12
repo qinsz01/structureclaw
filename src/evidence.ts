@@ -134,16 +134,23 @@ export interface AnswerCheck {
   unknownRunIds: string[];
 }
 
-export function parseAnswerJson(text: string): Record<string, any> | undefined {
-  const candidates = [text.trim(), text.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1], text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)];
-  for (const candidate of candidates) {
-    if (!candidate) continue;
+/** The exact text of the answer's JSON object: the whole reply, a fenced block, or the outermost braces. */
+export function answerJsonText(text: string): string | undefined {
+  const candidates = [text.trim(), text.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1]?.trim(), text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)];
+  return candidates.find(candidate => {
+    if (!candidate) return false;
     try {
       const parsed = JSON.parse(candidate);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
-    } catch { /* try the next candidate */ }
-  }
-  return undefined;
+      return Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed);
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function parseAnswerJson(text: string): Record<string, any> | undefined {
+  const json = answerJsonText(text);
+  return json === undefined ? undefined : JSON.parse(json);
 }
 
 /** Every reported quantity should equal a queried value (or an input value); every run ID should exist. */
