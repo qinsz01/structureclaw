@@ -102,16 +102,23 @@ const handlers: Record<string, Handler> = {
     for (const item of assumptions ?? []) {
       if (item && typeof item.path === 'string') session.assumptions.push({ path: item.path, reason: String(item.reason ?? '') });
     }
-    const { valid, errors, stats } = await validateModel(next);
-    const version = { version: session.versions.length + 1, model: next, hash: modelHash(next), valid, errors, note };
+    // A valid model is stored as the engine normalizes it, so the saved version is what gets solved.
+    const { valid, errors, model: stored } = await validateModel(next);
+    const version = { version: session.versions.length + 1, model: stored, hash: modelHash(stored), valid, errors, note };
     session.saveVersion(version);
     session.current = version.version;
-    const trace = traceModel(next, session.sources, session.assumptions);
-    const supports = supportConflicts(next, session.records);
+    const trace = traceModel(stored, session.sources, session.assumptions);
+    const supports = supportConflicts(stored, session.records);
+    const sectionNotes = (stored.sections ?? []).flatMap((section: Json) => (section.extra?.section_diagnostics ?? [])
+      .map((row: Json) => `${section.id}: ${row.message?.en ?? row.code}`));
     session.ledger.add('model', { version: version.version, hash: version.hash, valid, errors: errors.length, note,
-      trace: { ...trace, untraced: trace.untraced.length }, supportConflicts: supports, assumptions: session.assumptions });
+      trace: { ...trace, untraced: trace.untraced.length }, supportConflicts: supports, sectionNotes, assumptions: session.assumptions });
+    const count = (key: string) => (stored[key] ?? []).length;
     return {
-      version: version.version, valid, errors: errors.slice(0, 15), stats, modelHash: version.hash.slice(0, 16),
+      version: version.version, valid, errors: errors.slice(0, 15), modelHash: version.hash.slice(0, 16),
+      stats: { nodes: count('nodes'), elements: count('elements'), materials: count('materials'), sections: count('sections'),
+        loadCases: count('load_cases'), loadCombinations: count('load_combinations') },
+      ...(sectionNotes.length ? { sectionNotes: sectionNotes.slice(0, 15) } : {}),
       evidence: { numbers: trace.numbers, traced: trace.traced, declared: trace.declared, zero: trace.zero,
         untracedCount: trace.untraced.length, untraced: trace.untraced.slice(0, 30),
         ...(supports.length ? { supportConflicts: supports.slice(0, 10), note: 'These restraints differ from input rows for the same node. Fix them unless the task changed them.' } : {}) },

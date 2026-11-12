@@ -9,7 +9,7 @@ import { contentHash, modelHash } from '../engine/ts/model-record.ts';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PYTHON = process.env.SCLAW_PYTHON ?? path.join(ROOT, '.venv/bin/python');
 const ANALYSIS_WORKER = path.join(ROOT, 'engine/python/agent-skills/analysis/runtime/worker.py');
-const PROTOCOL_WORKER = path.join(ROOT, 'engine/python/skill-shared/python/structure_protocol/worker.py');
+const NORMALIZE = path.join(ROOT, 'src/py/normalize.py');
 
 export type Json = Record<string, any>;
 export const ENGINES: Record<string, string> = { opensees: 'builtin-opensees', pkpm: 'builtin-pkpm', yjk: 'builtin-yjk' };
@@ -37,14 +37,14 @@ function callWorker(worker: string, payload: Json, env: Record<string, string> =
   });
 }
 
-export async function validateModel(model: Json): Promise<{ valid: boolean; errors: string[]; stats?: Json }> {
-  const reply = await callWorker(PROTOCOL_WORKER, { action: 'validate', input: { model } }, {}, 120_000);
-  if (reply.ok) return { valid: true, errors: [], stats: reply.data.stats };
-  const detail = Array.isArray(reply.detail) ? reply.detail : [];
-  const errors = detail.length
-    ? detail.map((item: Json) => `${(item.loc ?? []).join('.')}: ${item.msg}`)
-    : [`${reply.errorCode}: ${reply.message}`];
-  return { valid: false, errors };
+/**
+ * Validates a model and returns it as the engine normalizes it (see src/py/normalize.py), so a
+ * stored version is exactly what the engine solves. An invalid model comes back unchanged.
+ */
+export async function validateModel(model: Json): Promise<{ valid: boolean; errors: string[]; model: Json }> {
+  const reply = await callWorker(NORMALIZE, { model }, {}, 120_000);
+  if (reply.ok) return { valid: true, errors: [], model: reply.model };
+  return { valid: false, errors: reply.errors.map((item: Json) => `${item.loc.join('.')}: ${item.msg}`), model };
 }
 
 export function selectionsFor(model: Json, loadCases?: string[], combinations?: string[]): Selection[] {
