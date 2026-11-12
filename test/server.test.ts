@@ -1,0 +1,208 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { request as httpRequest, type Server } from 'node:http';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createWebServer } from '../src/server.ts';
+import { Session } from '../src/session.ts';
+import { createFakeLlm, TEST_KEY } from './fake-llm.ts';
+import { cantilever } from './fixtures.ts';
+
+async function listen(server: Server) {
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+async function close(server: Server) {
+  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+}
+const json = (value: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
+
+// Parse incrementally so an early progress event is asserted while the final provider call is blocked.
+async function events(response: Response, onEvent: (type: string, data: any) => void) {
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type')!, /text\/event-stream/);
+  let buffer = '';
+  const decoder = new TextDecoder();
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    buffer += decoder.decode(chunk, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, end); buffer = buffer.slice(end + 2);
+      const type = block.match(/^event: (.+)$/m)?.[1];
+      const data = block.match(/^data: (.+)$/m)?.[1];
+      if (type && data) { assert.ok(!data.includes(TEST_KEY)); onEvent(type, JSON.parse(data)); }
+    }
+  }
+}
+
+test('HTTP: create, upload, stream, answer, model/results, restart, follow-up and delete', { timeout: 120_000 }, async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sclaw-web-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  t.after(() => release());
+  let queryReached!: () => void;
+  const reached = new Promise<void>(resolve => { queryReached = resolve; });
+  const fake = createFakeLlm(async messages => {
+    const last = messages.at(-1);
+    if (last?.role === 'tool' && last.tool_call_id === 'call_query_results') { queryReached(); await blocked; }
+  });
+  const baseUrl = await listen(fake);
+  t.after(() => close(fake));
+  const options = { llm: { baseUrl, apiKey: TEST_KEY, model: 'fake-structural-model' }, dataDir: dir, systemPrompt: 'Test prompt' };
+  let server = createWebServer(options);
+  let origin = await listen(server);
+  t.after(() => close(server));
+  const settings = await (await fetch(`${origin}/api/settings`)).json();
+  assert.deepEqual(settings, { model: 'fake-structural-model', baseUrl });
+  const created = await fetch(`${origin}/api/conversations`, { method: 'POST' });
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  const url = () => `${origin}/api/conversations/${id}`;
+  const attached = await fetch(`${url()}/attachments?name=input.json`, { method: 'POST', body: JSON.stringify(cantilever) });
+  assert.equal(attached.status, 201);
+  const file = await attached.json();
+  const binary = await (await fetch(`${url()}/attachments?name=drawing.png`, { method: 'POST', body: Buffer.from([137, 80, 78, 71]) })).json();
+  assert.equal(binary.bytes, 4);
+  const seen: Array<{ type: string; data: any }> = [];
+  const response = await fetch(`${url()}/turns`, json({ text: 'Solve the attached cantilever.', attachments: [file.id] }));
+  const stream = events(response, (type, data) => { seen.push({ type, data }); });
+  await reached;
+  // Provider completion is still blocked; the browser already received real tool progress.
+  assert.ok(seen.some(event => event.type === 'progress' && event.data.name === 'run_analysis'));
+  assert.ok(!seen.some(event => event.type === 'answer'));
+  assert.equal((await fetch(url(), { method: 'DELETE' })).status, 409);
+  assert.equal((await fetch(`${url()}/turns`, json({ text: 'Concurrent turn' }))).status, 409);
+  assert.equal((await fetch(`${url()}/attachments?name=busy.txt`, { method: 'POST', body: 'busy' })).status, 409);
+  const running = await (await fetch(url())).json();
+  assert.equal(running.busy, true);
+  assert.ok(running.turns[0].events.length > 0);
+  release(); await stream;
+  const answer = seen.find(event => event.type === 'answer')!.data;
+  assert.equal(answer.check.fromQueries, 3);
+  assert.deepEqual(answer.check.unbound, []);
+  assert.deepEqual(seen.filter(event => event.data.type === 'tool_end').map(event => event.data.name), ['read_input', 'write_model', 'run_analysis', 'query_results']);
+  const model = await (await fetch(`${url()}/model`)).json();
+  assert.equal(model.current.version, 1); assert.equal(model.current.valid, true);
+  assert.equal(model.current.model.elements[0].id, 'e1');
+  const results = await (await fetch(`${url()}/results`)).json();
+  assert.equal(results.runs.length, 1); assert.equal(results.queries.length, 3);
+  const run = results.runs[0];
+  assert.equal(run.modelVersion, 1); assert.equal(run.meta.modelHash, model.current.hash);
+  assert.equal(run.results['case:P'].meta.settingsHash, run.meta.settingsHash);
+  assert.ok(Math.abs(run.results['case:P'].data.displacements.b.uz + 0.0045) < 1e-9);
+  assert.ok(Math.abs(run.results['case:P'].data.reactions.a.fz - 10) < 1e-9);
+  assert.ok(run.results['case:P'].data.forces.e1);
+  const restored = Session.open(path.join(dir, id));
+  assert.equal(restored.files.size, 1); // Only this turn's selected attachment entered the kernel.
+  assert.equal(restored.model()?.version, 1); assert.equal(restored.runs.size, 1);
+  assert.equal(restored.queries.length, 3); assert.ok(restored.sources.length > 0);
+  const previousTranscript = structuredClone(restored.messages);
+  await close(server);
+  server = createWebServer(options); origin = await listen(server);
+  const listed = await (await fetch(`${origin}/api/conversations`)).json();
+  assert.equal(listed[0].id, id);
+  assert.deepEqual((await (await fetch(`${url()}/results`)).json()), results);
+  const reopened = await (await fetch(url())).json();
+  assert.equal(reopened.turns[0].answer, answer.answer);
+  assert.equal(reopened.turns[0].status, 'completed');
+  const followup: any[] = [];
+  await events(await fetch(`${url()}/turns`, json({ text: 'Continue with the previous results.' })), (type, data) => { if (type === 'answer') followup.push(data); });
+  assert.match(followup[0].answer, /previous model/);
+  const continued = Session.open(path.join(dir, id));
+  assert.deepEqual(continued.messages.slice(0, previousTranscript.length), previousTranscript);
+  assert.equal(continued.queries.length, 3);
+  const ledger = readFileSync(path.join(dir, id, 'ledger.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(ledger.map(entry => entry.seq), ledger.map((_, index) => index + 1));
+  assert.equal((await fetch(url(), { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(url())).status, 404); assert.equal(existsSync(path.join(dir, id)), false);
+});
+
+test('HTTP: validation, origin/path isolation, secret redaction and interrupted-turn recovery', { timeout: 30_000 }, async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sclaw-web-errors-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = createFakeLlm(); const baseUrl = await listen(fake); t.after(() => close(fake));
+  const server = createWebServer({ llm: { baseUrl, apiKey: TEST_KEY, model: 'fake' }, dataDir: dir });
+  const origin = await listen(server); t.after(() => close(server));
+  const { id } = await (await fetch(`${origin}/api/conversations`, { method: 'POST' })).json();
+  const url = `${origin}/api/conversations/${id}`;
+  assert.equal((await fetch(`${origin}/api/conversations`, { method: 'POST', headers: { Origin: 'https://other.invalid' } })).status, 403);
+  const badHost = await new Promise<number | undefined>((resolve, reject) => {
+    const request = httpRequest(`${origin}/api/conversations`, { headers: { Host: 'evil.invalid' } }, response => {
+      response.resume(); resolve(response.statusCode);
+    });
+    request.on('error', reject); request.end();
+  });
+  assert.equal(badHost, 403);
+  assert.equal((await fetch(`${url}/attachments?name=..%2Fevil`, { method: 'POST', body: 'bad' })).status, 400);
+  assert.equal((await fetch(`${url}/attachments?name=big.txt`, { method: 'POST', body: Buffer.alloc(20 * 1024 * 1024 + 1) })).status, 413);
+  assert.equal((await fetch(`${url}/turns`, json({}))).status, 400);
+  assert.equal((await fetch(`${url}/turns`, { method: 'POST', body: '{bad' })).status, 400);
+  assert.equal((await fetch(`${url}/turns`, json({ text: 'Test', attachments: ['another-conversations-file'] }))).status, 400);
+  assert.equal((await fetch(`${origin}/api/settings`, { method: 'POST' })).status, 404);
+  assert.equal((await fetch(`${origin}/llm.local.json`)).status, 404);
+  const secretEvents: any[] = [];
+  await events(await fetch(`${url}/turns`, json({ text: 'echo-secret' })), (type, data) => { if (type === 'answer') secretEvents.push(data); });
+  assert.equal(secretEvents[0].answer, 'Echo: [redacted]');
+  assert.ok(!(await (await fetch(url)).text()).includes(TEST_KEY));
+  const failed: string[] = [];
+  await events(await fetch(`${url}/turns`, json({ text: 'fail-provider' })), type => { failed.push(type); });
+  assert.ok(failed.includes('turn_error'));
+  const meta = await (await fetch(url)).json();
+  assert.equal(meta.turns.at(-1).status, 'failed');
+  // Simulate a process interruption without changing the persisted kernel checkpoint.
+  meta.turns.at(-1).status = 'running';
+  writeFileSync(path.join(dir, id, 'web.json'), JSON.stringify(meta));
+  const recovered = await (await fetch(url)).json();
+  assert.equal(recovered.turns.at(-1).status, 'failed');
+  assert.match(recovered.turns.at(-1).error, /service stopped/);
+});
+
+test('HTTP: text, images and PDF attachments preserve originals and expose readable text', async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sclaw-web-files-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = createFakeLlm(); const baseUrl = await listen(fake); t.after(() => close(fake));
+  const server = createWebServer({ llm: { baseUrl, apiKey: TEST_KEY, model: 'fake' }, dataDir: dir });
+  const origin = await listen(server); t.after(() => close(server));
+  const { id } = await (await fetch(`${origin}/api/conversations`, { method: 'POST' })).json();
+  const url = `${origin}/api/conversations/${id}`;
+  async function upload(name: string, bytes: string | Buffer) {
+    const response = await fetch(`${url}/attachments?name=${encodeURIComponent(name)}`, { method: 'POST', body: typeof bytes === 'string' ? bytes : Uint8Array.from(bytes) });
+    assert.equal(response.status, 201);
+    return response.json();
+  }
+  // A small text PDF with correct object offsets; no PDF-generation dependency is needed.
+  const text = 'BT /F1 12 Tf 20 100 Td (PDF span 3 m) Tj ET';
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${text.length} >>\nstream\n${text}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => { const offset = pdf.length; pdf += `${index + 1} 0 obj\n${object}\nendobj\n`; return offset; });
+  const xref = pdf.length;
+  pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  const document = await upload('beam.pdf', pdf);
+  if (document.textName) {
+    assert.match(readFileSync(path.join(dir, id, 'uploads', document.id, 'beam.pdf.txt'), 'utf8'), /PDF span 3 m/);
+    t.diagnostic('PDF text extraction succeeded with pdftotext');
+  } else {
+    assert.match(document.warning, /could not be extracted/);
+    t.diagnostic('pdftotext unavailable; explicit extraction warning verified');
+  }
+  const broken = await upload('scanned.pdf', 'not a valid PDF');
+  assert.equal(broken.textName, undefined); assert.match(broken.warning, /OCR/);
+  const note = await upload('loads.txt', 'The tip load is 10 kN.');
+  const image = await upload('drawing.PNG', Buffer.from([137, 80, 78, 71]));
+  const model = await upload('MODEL.JSON', JSON.stringify(cantilever));
+  const selected = [document, note, image, model];
+  await events(await fetch(`${url}/turns`, json({ text: 'Keep these inputs for the next turn.', attachments: selected.map(file => file.id) })), () => {});
+  const session = Session.open(path.join(dir, id));
+  assert.equal(session.files.get(document.inputName)?.kind, 'binary');
+  assert.equal(session.files.get(note.inputName)?.kind, 'text');
+  assert.equal(session.files.get(image.inputName)?.kind, 'image');
+  assert.equal(session.files.get(model.inputName)?.kind, 'json');
+  if (document.textName) assert.equal(session.files.get(document.textName)?.kind, 'text');
+  assert.equal(session.files.has(broken.inputName), false);
+  assert.equal(readFileSync(session.files.get(document.inputName)!.path, 'utf8'), pdf);
+  assert.ok(session.sources.some(source => source.source === note.inputName && source.value === 10));
+});

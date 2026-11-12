@@ -5,3 +5,9 @@ runs/
 .env
 __pycache__/
 *.pyc
+web-data/
+.next/
+out/
+*.tsbuildinfo
+playwright-report/
+test-results/

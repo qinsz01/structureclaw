@@ -7,7 +7,9 @@
   "scripts": {
     "check": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
-    "task": "tsx src/cli.ts"
+    "task": "tsx src/cli.ts",
+    "web": "tsx src/server.ts",
+    "web:build": "npm --prefix frontend run build"
   },
   "dependencies": {
     "zod": "^4.3.6"
