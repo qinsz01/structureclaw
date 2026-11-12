@@ -1,6 +1,6 @@
 // One conversation: its inputs, model versions, runs, queries and messages,
 // persisted under a single directory so the whole trail can be audited.
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import path from 'node:path';
@@ -34,6 +34,27 @@ export class Session {
     this.ledger = new Ledger(path.join(dir, 'ledger.jsonl'));
     this.log = new CallLog(path.join(dir, 'llm-calls.jsonl'));
     this.messages = [{ role: 'system', content: systemPrompt }];
+  }
+
+  /** Explicit web checkpoints leave CLI transcripts and benchmark artifacts unchanged. */
+  saveState() {
+    const { files, sources, records, assumptions, versions, current, runs, queries, messages } = this;
+    const file = path.join(this.dir, 'session.json');
+    writeFileSync(`${file}.tmp`, JSON.stringify({ files: [...files], sources, records, assumptions,
+      versions, current, runs: [...runs], queries, messages }));
+    renameSync(`${file}.tmp`, file);
+  }
+
+  static open(dir: string): Session {
+    const state = JSON.parse(readFileSync(path.join(dir, 'session.json'), 'utf8'));
+    const session = new Session(dir, '');
+    Object.assign(session, state, { files: new Map(state.files), runs: new Map(state.runs) });
+    // Resume the append-only writers without restarting their counters.
+    const lines = (name: string): Json[] => existsSync(path.join(dir, name))
+      ? readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
+    Object.assign(session.ledger, { seq: lines('ledger.jsonl').at(-1)?.seq ?? 0 });
+    Object.assign(session.log, { logged: lines('llm-calls.jsonl').reduce((sum, line) => sum + line.messagesAdded.length, 0) });
+    return session;
   }
 
   addInput(name: string, file: string) {

@@ -6,17 +6,20 @@ import { checkAnswer, type AnswerCheck } from './evidence.ts';
 import type { Session } from './session.ts';
 
 export interface TurnResult { answer: string; check: AnswerCheck; llmCalls: number; toolCalls: number; budgetExhausted: boolean }
+export type TurnEvent = { type: 'model_start'; call: number }
+  | { type: 'tool_start' | 'tool_end'; name: string; callId: string };
 
 const CONTEXT_CHARS = 400_000;
 const IMAGE_CHARS = 10_000;
 
-export async function runTurn(session: Session, llm: LlmConfig, userText: string, maxCalls = 30): Promise<TurnResult> {
+export async function runTurn(session: Session, llm: LlmConfig, userText: string, maxCalls = 30, onEvent?: (event: TurnEvent) => void): Promise<TurnResult> {
   session.addUserText(userText);
   let llmCalls = 0;
   let toolCalls = 0;
   let evidenceRetry = false;
   let retrying = false;
   while (llmCalls < maxCalls) {
+    onEvent?.({ type: 'model_start', call: llmCalls + 1 });
     const reply = await complete(llm, session.messages, TOOL_SPECS, session.log, retrying ? llm.retryBody : undefined);
     retrying = false;
     llmCalls++;
@@ -49,10 +52,12 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
 
     const images: string[] = [];
     for (const call of reply.toolCalls) {
+      onEvent?.({ type: 'tool_start', name: call.function.name, callId: call.id });
       const output = await runTool(call.function.name, call.function.arguments, session);
       toolCalls++;
       session.messages.push({ role: 'tool', tool_call_id: call.id, content: output.text });
       images.push(...output.images ?? []);
+      onEvent?.({ type: 'tool_end', name: call.function.name, callId: call.id });
     }
     if (images.length) {
       const parts: ContentPart[] = [{ type: 'text', text: 'Images requested with read_input:' }, ...images.map(url => ({ type: 'image_url' as const, image_url: { url } }))];
@@ -62,6 +67,7 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
     session.saveTranscript();
   }
   session.messages.push({ role: 'user', content: 'The call budget for this turn is used up. Give your final answer now from the results you already have.' });
+  onEvent?.({ type: 'model_start', call: llmCalls + 1 });
   const reply = await complete(llm, session.messages, [], session.log);
   session.messages.push({ role: 'assistant', content: reply.content });
   return finish(session, reply.content, llmCalls + 1, toolCalls, true);
