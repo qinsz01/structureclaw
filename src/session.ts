@@ -15,7 +15,7 @@ export interface RunRecord {
 }
 
 const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
-const TEXT = /\.(txt|md|csv|tsv|ya?ml|xml|dxf)$/i;
+const TEXT = /\.(txt|md|csv|tsv|ya?ml|xml|svg|dxf)$/i;
 
 export class Session {
   readonly ledger: Ledger;
