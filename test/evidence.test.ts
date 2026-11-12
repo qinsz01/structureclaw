@@ -50,6 +50,18 @@ test('restraints in a CSV table are read from named 0/1 columns', () => {
   assert.equal(supportConflicts(right, records).length, 0);
 });
 
+test('restraints may come from a support type named in a joint table', () => {
+  const records = [
+    ...recordsInText('t1/joint-details.csv', 'joint_mark,detail\nB2,K02\nTIP,K03\n'),
+    ...recordsInJson('t1/connection-details.json', { restrainedGlobalDofs: { K02: ['ux', 'uy', 'uz', 'rx', 'rz'], K03: ['uy', 'rx', 'rz'] } }),
+  ];
+  const swapped = { nodes: [{ id: 'B2', restraints: [true, true, true, false, true, false] }, { id: 'TIP', restraints: [false, true, false, false, true, false] }] };
+  assert.deepEqual(supportConflicts(swapped, records).map(item => [item.node, item.input]),
+    [['B2', [true, true, true, true, false, true]], ['TIP', [false, true, false, true, false, true]]]);
+  const right = { nodes: [{ id: 'B2', restraints: [true, true, true, true, false, true] }, { id: 'TIP', restraints: [false, true, false, true, false, true] }] };
+  assert.equal(supportConflicts(right, records).length, 0);
+});
+
 test('load totals add nodal loads and global line loads over their length', () => {
   const model = {
     nodes: [{ id: 'a', x: 0, y: 0, z: 0 }, { id: 'b', x: 4, y: 0, z: 3 }],

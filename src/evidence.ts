@@ -31,17 +31,27 @@ export function numbersInJson(source: string, value: unknown, pointer = ''): Sou
 }
 
 /** A row or object in the inputs that names an entity, e.g. a node table row; CSV rows keep their header. */
-export interface InputRecord { source: string; id: string; text: string; fields?: Record<string, string> }
+export interface InputRecord { source: string; id: string; text: string; fields?: Record<string, string>; restrained?: boolean[] }
 
-export function recordsInJson(source: string, value: unknown): InputRecord[] {
+const DOFS = ['ux', 'uy', 'uz', 'rx', 'ry', 'rz'];
+const isDofList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string' && DOFS.includes(item.toLowerCase()));
+
+export function recordsInJson(source: string, value: unknown, key = ''): InputRecord[] {
   if (Array.isArray(value)) {
     const own = typeof value[0] === 'string' && value.length > 1 ? [{ source, id: value[0], text: JSON.stringify(value) }] : [];
-    return [...own, ...value.flatMap(item => recordsInJson(source, item))];
+    return [...own, ...value.flatMap(item => recordsInJson(source, item, key))];
   }
   if (value && typeof value === 'object') {
     const id = (value as Record<string, unknown>).id;
-    const own = typeof id === 'string' ? [{ source, id, text: JSON.stringify(value) }] : [];
-    return [...own, ...Object.values(value).flatMap(item => recordsInJson(source, item))];
+    const own: InputRecord[] = typeof id === 'string' ? [{ source, id, text: JSON.stringify(value) }] : [];
+    // Support types listed by their restrained DOFs, e.g. {"restrainedGlobalDofs": {"K03": ["uy", "rx", "rz"]}}.
+    if (/restr|fix/i.test(key) && !/free|releas/i.test(key)) {
+      for (const [name, dofs] of Object.entries(value)) {
+        if (isDofList(dofs)) own.push({ source, id: name, text: JSON.stringify(dofs), restrained: DOFS.map(dof => dofs.some(item => item.toLowerCase() === dof)) });
+      }
+    }
+    return [...own, ...Object.entries(value).flatMap(([name, item]) => recordsInJson(source, item, name))];
   }
   return [];
 }
@@ -75,10 +85,9 @@ export function recordsInText(source: string, text: string): InputRecord[] {
   return [...markdown, ...csv];
 }
 
-const DOFS = ['ux', 'uy', 'uz', 'rx', 'ry', 'rz'];
-
-/** Six restraint flags from a record: named columns such as ux_fixed (1/0, true/false), or six true/false values in order. */
+/** Six restraint flags from a record: a support type's DOF list, named columns such as ux_fixed (1/0, true/false), or six true/false values in order. */
 function restraintFlags(record: InputRecord): boolean[] | undefined {
+  if (record.restrained) return record.restrained;
   if (record.fields) {
     const columns = DOFS.map(dof => Object.keys(record.fields!).find(name => name.toLowerCase().includes(dof) && /fix|restr|constr|support/i.test(name)));
     if (columns.every(Boolean)) return columns.map(column => /^(1|true|yes|y|fixed)$/i.test(record.fields![column!]));
@@ -92,11 +101,18 @@ export interface SupportConflict { node: string; model: boolean[]; input: boolea
 /** Restraints are booleans, so number tracing cannot see them; compare them with input rows naming the same node. */
 export function supportConflicts(model: Record<string, any>, records: InputRecord[]): SupportConflict[] {
   const conflicts: SupportConflict[] = [];
+  const nodeIds = new Set((model.nodes ?? []).map((node: Record<string, any>) => String(node.id)));
   for (const node of model.nodes ?? []) {
     const mine = Array.from({ length: 6 }, (_, index) => Boolean(node.restraints?.[index]));
     const rows = records.filter(record => record.id === node.id)
-      .map(record => ({ source: record.source, flags: restraintFlags(record) }))
-      .filter((row): row is { source: string; flags: boolean[] } => row.flags !== undefined);
+      .flatMap(record => {
+        const flags = restraintFlags(record);
+        if (flags) return [{ source: record.source, flags }];
+        // A table row may name its support type instead, such as "B2,K02".
+        return Object.values(record.fields ?? {}).filter(value => value !== record.id && !nodeIds.has(value))
+          .flatMap(value => records.filter(other => other.id === value))
+          .flatMap(other => { const flags = restraintFlags(other); return flags ? [{ source: `${record.source} -> ${other.source}`, flags }] : []; });
+      });
     if (!rows.length || rows.some(row => row.flags.every((flag, index) => flag === mine[index]))) continue;
     const last = rows[rows.length - 1];
     conflicts.push({ node: String(node.id), model: mine, input: last.flags, source: last.source });
