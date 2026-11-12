@@ -1,7 +1,7 @@
 // Runs a benchmark-style case directory (public/t1, public/t2, ...) turn by turn in one session.
 // Usage: tsx src/cli.ts <case-dir> [--out <dir>] [--max-calls 30]
 // LLM settings come from llm.local.json (or SCLAW_LLM_CONFIG): {"baseUrl", "apiKey", "model", ...}.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -36,7 +36,9 @@ const turns = readdirSync(publicDir).filter(name => /^t\d+$/.test(name)).sort((a
 
 for (const turn of turns) {
   const dir = path.join(publicDir, turn);
-  const names = readdirSync(dir).sort();
+  // Files in sub-folders (such as a drawing set) keep their relative path in the name.
+  const names = (readdirSync(dir, { recursive: true }) as string[]).filter(name => statSync(path.join(dir, name)).isFile())
+    .map(name => name.split(path.sep).join('/')).sort();
   for (const name of names) if (name !== 'delivery.md') session.addInput(`${turn}/${name}`, path.join(dir, name));
   const delivery = existsSync(path.join(dir, 'delivery.md')) ? readFileSync(path.join(dir, 'delivery.md'), 'utf8').trim() : '';
   // Same wording the benchmark harness sent to the previous system.
