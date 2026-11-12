@@ -88,10 +88,11 @@ export async function runAnalysis(model: Json, engineId: string, type: string, p
   const fingerprint = modelHash(model);
   const settingsHash = contentHash({ type, engineId, parameters });
   const captureRoot = process.env.SCLAW_BENCH_CAPTURE_ROOT;
+  const { loadCaseIds: _cases, loadCombinationIds: _combinations, ...base } = parameters;
   const results: Record<string, Json> = {};
   for (const selection of selections) {
-    const effective = selection.kind === 'case' ? { loadCaseIds: [selection.id] }
-      : selection.kind === 'combination' ? { loadCombinationId: selection.id } : {};
+    const effective = selection.kind === 'case' ? { ...base, loadCaseIds: [selection.id] }
+      : selection.kind === 'combination' ? { ...base, loadCombinationId: selection.id } : base;
     const reply = await callWorker(ANALYSIS_WORKER, { action: 'analyze', input: { type, model, parameters: effective, engineId } },
       captureRoot ? { SCLAW_BENCH_CAPTURE_ROOT: path.join(captureRoot, runId) } : {});
     const result: Json = reply.ok ? reply.data
@@ -137,6 +138,28 @@ export function readValue(model: Json, result: Json, location: Location, compone
   const value = response.sample?.[component];
   if (typeof value !== 'number') throw new Error(`No ${component} at ${location.id} x=${location.positionM}`);
   return { value, unit: component.startsWith('M') || component === 'T' ? 'kN.m' : 'kN', method: `${response.method}/${response.state}` };
+}
+
+/**
+ * Reads result data by path, with the semantics of the benchmark's public requests: '*' expands an
+ * array, and 'max_abs' picks the largest magnitude keeping its sign (the first on ties). A peak over
+ * timeHistory/* also returns the time of the winning row.
+ */
+export function readPath(data: Json, path: Array<string | number>, operation?: string): { value: number; time?: number } {
+  const rows = path.reduce<unknown[]>((current, key) =>
+    current.flatMap(row => key === '*' ? (Array.isArray(row) ? row : []) : [(row as Json)?.[key]]), [data]);
+  const shown = path.join('/');
+  if (!rows.length || !rows.every(value => typeof value === 'number' && Number.isFinite(value))) throw new Error(`No numeric value at ${shown}`);
+  const values = rows as number[];
+  if (operation === undefined) {
+    if (values.length !== 1) throw new Error(`${values.length} values at ${shown}; use operation "max_abs" or a specific index`);
+    return { value: values[0] };
+  }
+  if (operation !== 'max_abs') throw new Error(`Unknown operation ${operation}; only max_abs is supported`);
+  let winner = 0;
+  values.forEach((value, index) => { if (Math.abs(value) > Math.abs(values[winner])) winner = index; });
+  const history = path[0] === 'timeHistory' && path[1] === '*' && values.length === data.timeHistory?.length;
+  return { value: values[winner], ...(history ? { time: data.timeHistory[winner].time } : {}) };
 }
 
 const UNIT_SCALE: Record<string, [string, number]> = {

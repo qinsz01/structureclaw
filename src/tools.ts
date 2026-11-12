@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ToolSpec } from './llm.ts';
 import type { Session } from './session.ts';
-import { ENGINES, convert, readValue, runAnalysis, selectionsFor, validateModel, type Json, type Location } from './engine.ts';
+import { ENGINES, convert, readPath, readValue, runAnalysis, selectionsFor, validateModel, type Json, type Location, type Selection } from './engine.ts';
 import { supportConflicts, traceModel } from './evidence.ts';
 import { modelHash } from '../engine/ts/model-record.ts';
 
@@ -34,13 +34,15 @@ export const TOOL_SPECS: ToolSpec[] = [
   spec('restore_model', 'Make an earlier model version current again (for undo or restore requests).', {
     version: { type: 'integer' },
   }, ['version']),
-  spec('run_analysis', 'Solve the current model. Returns an immutable runId. Without loadCases/combinations, every case and combination is solved.', {
+  spec('run_analysis', 'Solve the current model. Returns an immutable runId. Static: without loadCases/combinations, every case and combination is solved. Dynamic: pass type "dynamic", method and settings (see the engines reference).', {
     engine: { type: 'string', enum: Object.keys(ENGINES), description: 'Default opensees' },
     type: { type: 'string', enum: ['static', 'dynamic', 'seismic', 'nonlinear'], description: 'Default static' },
     loadCases: { type: 'array', items: { type: 'string' } },
     combinations: { type: 'array', items: { type: 'string' } },
+    method: { type: 'string', enum: ['modal', 'time_history'], description: 'Dynamic only' },
+    settings: { type: 'object', description: 'Dynamic only: numModes, direction, massSource, massDirections, timeStep, duration, dampingRatio, groundMotionFile (+ groundMotionColumn) or groundMotion, groundMotionUnit, monitorNodeIds, monitorElementIds, monitorSupportNodeIds' },
   }, []),
-  spec('query_results', 'Read values from a run. Node components: ux uy uz rx ry rz (displacement), Fx Fy Fz Mx My Mz (reaction). Member components: N V2 V3 T M2 M3 (signed section force at positionM from the first node; side "right" at the start, "left" at the end).', {
+  spec('query_results', 'Read values from a run. Static items use location + component. Node components: ux uy uz rx ry rz (displacement), Fx Fy Fz Mx My Mz (reaction). Member components: N V2 V3 T M2 M3 (signed section force at positionM from the first node; side "right" at the start, "left" at the end). Dynamic items use path (+ operation), as in the results reference.', {
     runId: { type: 'string', description: 'Default: the latest run' },
     items: {
       type: 'array',
@@ -51,9 +53,10 @@ export const TOOL_SPECS: ToolSpec[] = [
           selection: { type: 'object', description: '{kind: case|combination, id}; may be omitted when the run has one' },
           location: { type: 'object', description: '{kind: node, id} or {kind: member, id, positionM, side}' },
           component: { type: 'string' },
-          unit: { type: 'string', description: 'Wanted unit, e.g. m, mm, kN, kN.m' },
+          unit: { type: 'string', description: 'Wanted unit for static items, e.g. m, mm, kN, kN.m' },
+          path: { type: 'array', items: { type: ['string', 'integer'] }, description: 'Result data path, e.g. ["modes", 0, "period"] or ["timeHistory", "*", "nodes", "N3", "ux"]' },
+          operation: { type: 'string', enum: ['max_abs'], description: 'Largest magnitude, sign kept; a timeHistory peak also returns its time' },
         },
-        required: ['location', 'component'],
       },
     },
   }, ['items']),
@@ -123,14 +126,22 @@ const handlers: Record<string, Handler> = {
     return { version: target.version, valid: target.valid, modelHash: target.hash.slice(0, 16), note: target.note };
   },
 
-  async run_analysis({ engine = 'opensees', type = 'static', loadCases, combinations }, session) {
+  async run_analysis({ engine = 'opensees', type = 'static', loadCases, combinations, method, settings }, session) {
     const current = session.model();
     if (!current) throw new Error('No model yet; use write_model first');
     if (!current.valid) throw new Error(`Model v${current.version} is invalid; fix it with write_model first: ${current.errors.slice(0, 5).join('; ')}`);
     const engineId = ENGINES[String(engine)];
     if (!engineId) throw new Error(`Unknown engine ${engine}`);
-    const selections = selectionsFor(current.model, loadCases, combinations);
-    const parameters = { ...(loadCases ? { loadCaseIds: loadCases } : {}), ...(combinations ? { loadCombinationIds: combinations } : {}) };
+    let selections: Selection[];
+    let parameters: Json;
+    if (type === 'dynamic') {
+      if (!['modal', 'time_history'].includes(method)) throw new Error('A dynamic analysis needs method "modal" or "time_history"');
+      selections = [{ key: 'analysis:default', kind: 'analysis', id: 'default' }];
+      parameters = { method, analysisType: method, ...dynamicSettings(settings ?? {}, session) };
+    } else {
+      selections = selectionsFor(current.model, loadCases, combinations);
+      parameters = { ...(loadCases ? { loadCaseIds: loadCases } : {}), ...(combinations ? { loadCombinationIds: combinations } : {}) };
+    }
     const runId = randomUUID();
     const archive = await runAnalysis(current.model, engineId, String(type), parameters, selections, runId);
     session.saveRun({ modelVersion: current.version, archive });
@@ -157,6 +168,14 @@ const handlers: Record<string, Handler> = {
         const result = results[`${selection.kind}:${selection.id}`];
         if (!result) throw new Error(`Run has no ${selection.kind}:${selection.id}`);
         if (result.success === false) throw new Error(`That selection failed: ${result.message}`);
+        if (item.path !== undefined) {
+          const keys = (Array.isArray(item.path) ? item.path : String(item.path).replace(/^\//, '').split(/[/.]/))
+            .map((key: string | number) => /^\d+$/.test(String(key)) ? Number(key) : key);
+          const { value, time } = readPath(result.data, keys, item.operation);
+          session.queries.push({ runId: id, id: item.id, selection: { kind: selection.kind, id: selection.id },
+            location: { path: keys, operation: item.operation }, component: 'path', value, unit: item.unit ?? '' });
+          return { id: item.id, value, ...(time === undefined ? {} : { time }) };
+        }
         const raw = readValue(request.model, result, item.location as Location, String(item.component));
         const { value, unit } = convert(raw.value, raw.unit, item.unit);
         session.queries.push({ runId: id, id: item.id, selection: { kind: selection.kind, id: selection.id },
@@ -188,6 +207,22 @@ export async function runTool(name: string, rawArgs: string, session: Session): 
   } catch (error) {
     return { text: JSON.stringify({ error: (error as Error).message }) };
   }
+}
+
+/** Dynamic settings as given, except that a ground motion in an attached file is read here, row by row. */
+function dynamicSettings(settings: Json, session: Session): Json {
+  const { groundMotionFile, groundMotionColumn, ...rest } = settings;
+  if (groundMotionFile === undefined) return rest;
+  const file = findFile(session, String(groundMotionFile));
+  const cells = readFileSync(file.path, 'utf8').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => line.split(/[,;\t ]+/));
+  const header = cells[0].some(cell => Number.isNaN(Number(cell))) ? cells.shift() : undefined;
+  const column = typeof groundMotionColumn === 'string' && header ? header.indexOf(groundMotionColumn)
+    : groundMotionColumn === undefined ? cells[0].length - 1 : Number(groundMotionColumn);
+  if (!(column >= 0 && column < cells[0].length)) throw new Error(`No column ${groundMotionColumn} in ${file.name}; header: ${header?.join(', ') ?? 'none'}`);
+  const groundMotion = cells.map(row => Number(row[column]));
+  if (groundMotion.some(value => !Number.isFinite(value))) throw new Error(`Non-numeric ground motion values in ${file.name}`);
+  session.ledger.add('ground-motion', { name: file.name, sha256: file.sha256, column, header: header?.[column], samples: groundMotion.length });
+  return { ...rest, groundMotion };
 }
 
 function findFile(session: Session, name: string) {

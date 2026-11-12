@@ -23,7 +23,7 @@ For 3-D use `"dimension": "3d"` and omit `plane`. Set every `analysis_control` s
 
 ## Nodes
 
-`{"id": "n1", "x": 0, "y": 0, "z": 3.6, "restraints": [ux, uy, uz, rx, ry, rz]}`, where `true` means fixed. A free node of a 2-D frame is `[false, true, false, true, false, true]`.
+`{"id": "n1", "x": 0, "y": 0, "z": 3.6, "restraints": [ux, uy, uz, rx, ry, rz]}`, where `true` means fixed. A free node of a 2-D frame is `[false, true, false, true, false, true]`. For dynamic analysis, a node may carry `"mass"` in tonne; see the engines reference.
 
 ## Elements
 
