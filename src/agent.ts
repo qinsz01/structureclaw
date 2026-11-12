@@ -21,8 +21,9 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
     session.messages.push({ role: 'assistant', content: reply.content || null, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls } : {}) });
 
     if (!reply.toolCalls.length) {
-      if (reply.finishReason === 'length') {
-        session.messages.push({ role: 'user', content: 'Your reply hit the output limit. Continue, more concisely.' });
+      if (reply.finishReason === 'length' || !reply.content.trim()) {
+        session.messages.push({ role: 'user', content: reply.finishReason === 'length'
+          ? 'Your reply hit the output limit. Continue, more concisely.' : 'Your reply was empty. Continue the task.' });
         continue;
       }
       const check = checkAnswer(reply.content, session.queries, [...session.runs.keys()], session.sources);
