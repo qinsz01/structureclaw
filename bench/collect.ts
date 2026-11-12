@@ -18,6 +18,12 @@ const ENGINES: Record<string, string> = { 'builtin-opensees': 'OpenSees', 'built
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 const json = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
 const describe = (file: string) => ({ path: path.relative(collection, file).split(path.sep).join('/'), sha256: sha(readFileSync(file)) });
+function files(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+    entry.isDirectory() ? files(path.join(dir, entry.name)) : entry.isFile() ? [path.join(dir, entry.name)] : []);
+}
+
 function write(relative: string, value: unknown) {
   const file = path.join(collection, relative);
   mkdirSync(path.dirname(file), { recursive: true });
@@ -63,8 +69,14 @@ for (const name of cases) {
       const archive = path.join(caseDir, 'session/runs', runId, 'run.json.gz');
       const record = JSON.parse(gunzipSync(readFileSync(archive)).toString('utf8'));
       const captureDir = path.join(caseDir, 'captures', runId);
-      const captures = existsSync(captureDir) ? readdirSync(captureDir).sort().map(id => describe(path.join(captureDir, id, 'capture.json'))) : [];
-      return { attemptId: runId, status: record.success ? 'succeeded' : 'failed', engine: ENGINES[record.request.engineId], archive: describe(archive), captures };
+      const captureIds = existsSync(captureDir) ? readdirSync(captureDir).sort() : [];
+      const captures = captureIds.map(id => describe(path.join(captureDir, id, 'capture.json')));
+      const engine = ENGINES[record.request.engineId];
+      // PKPM/YJK vendor files are evidence when the captured worker reply names their hash.
+      const replies = captureIds.map(id => readFileSync(path.join(captureDir, id, 'stdout.json'), 'utf8')).join('\n');
+      const nativeArtifacts = engine === 'OpenSees' ? [] : files(path.join(caseDir, 'native')).map(describe).filter(file => replies.includes(file.sha256));
+      return { attemptId: runId, status: record.success ? 'succeeded' : 'failed', engine, archive: describe(archive), captures,
+        ...(nativeArtifacts.length ? { nativeArtifacts } : {}) };
     });
     return {
       caseId: name, turnId: turn.id, captureComplete: true, environmentStatus: 'ready',
