@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Session } from '../src/session.ts';
-import { runTurn } from '../src/agent.ts';
+import { elideOldOutputs, runTurn } from '../src/agent.ts';
 import { cantilever } from './fixtures.ts';
 
 function sse(events: object[]) {
@@ -65,4 +65,20 @@ test('read, model, solve, query and answer with traced evidence', async () => {
   } finally {
     server.close();
   }
+});
+
+test('images count by their token cost, and old ones are trimmed with old outputs', () => {
+  const image = { role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/png;base64,${'A'.repeat(100_000)}` } }] };
+  const task = { role: 'tool', tool_call_id: 'call_task', content: 'T'.repeat(2_500) };
+  const recent = Array.from({ length: 8 }, () => ({ role: 'user', content: 'ok' }));
+  // Ten drawings are a megabyte of base64 but a modest prompt: nothing is trimmed.
+  const drawings: any = { messages: [task, ...Array.from({ length: 10 }, () => structuredClone(image)), ...recent] };
+  elideOldOutputs(drawings);
+  assert.equal(drawings.messages[0].content.length, 2_500);
+  assert.ok(Array.isArray(drawings.messages[1].content));
+  // When the text itself is too long, old images go along with old outputs.
+  const long: any = { messages: [task, structuredClone(image), { role: 'tool', tool_call_id: 'call_big', content: 'x'.repeat(400_000) }, ...recent] };
+  elideOldOutputs(long);
+  assert.match(long.messages[0].content, /elided/);
+  assert.equal(typeof long.messages[1].content, 'string');
 });

@@ -15,6 +15,8 @@ import { modelHash } from '../engine/ts/model-record.ts';
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../skills');
 const PAGE = 12_000;
 const MAX_OUTPUT = 16_000;
+// Analysis switches a task fixes; left unset, the engine applies its own defaults.
+const SWITCHES = ['self_weight', 'p_delta', 'rigid_floor', 'rigid_offsets', 'construction_stage'];
 
 export interface ToolOutput { text: string; images?: string[] }
 type Handler = (args: Json, session: Session) => Promise<Json | ToolOutput>;
@@ -106,6 +108,8 @@ const handlers: Record<string, Handler> = {
       if (!base) throw new Error('No current model to patch; pass a complete model first');
       next = applyPatch(structuredClone(base.model), typeof patch === 'string' ? JSON.parse(patch) : patch);
     }
+    // Without a version the engine reads a model as V1 and migrates it; models written here are V2.
+    next.schema_version ??= '2.2.0';
     // Empty load lists are part of a complete model even when a task has no loads or combinations.
     next.load_cases ??= [];
     next.load_combinations ??= [];
@@ -123,12 +127,14 @@ const handlers: Record<string, Handler> = {
       .map((row: Json) => `${section.id}: ${row.message?.en ?? row.code}`));
     session.ledger.add('model', { version: version.version, hash: version.hash, valid, errors: errors.length, note,
       trace: { ...trace, untraced: trace.untraced.length }, supportConflicts: supports, sectionNotes, assumptions: session.assumptions });
+    const unsetSwitches = SWITCHES.filter(key => typeof stored.analysis_control?.[key] !== 'boolean');
     const count = (key: string) => (stored[key] ?? []).length;
     return {
       version: version.version, valid, errors: errors.slice(0, 15), modelHash: version.hash.slice(0, 16),
       stats: { nodes: count('nodes'), elements: count('elements'), materials: count('materials'), sections: count('sections'),
         loadCases: count('load_cases'), loadCombinations: count('load_combinations') },
       ...(sectionNotes.length ? { sectionNotes: sectionNotes.slice(0, 15) } : {}),
+      ...(unsetSwitches.length ? { analysisControlNote: `analysis_control does not set ${unsetSwitches.join(', ')}, so engine defaults apply (rigid_floor is on). Set every switch explicitly, as the task states.` } : {}),
       loadTotals: loadTotals(stored),
       evidence: { numbers: trace.numbers, traced: trace.traced, declared: trace.declared, zero: trace.zero,
         untracedCount: trace.untraced.length, untraced: trace.untraced.slice(0, 30),

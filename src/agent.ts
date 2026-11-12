@@ -8,6 +8,7 @@ import type { Session } from './session.ts';
 export interface TurnResult { answer: string; check: AnswerCheck; llmCalls: number; toolCalls: number; budgetExhausted: boolean }
 
 const CONTEXT_CHARS = 400_000;
+const IMAGE_CHARS = 10_000;
 
 export async function runTurn(session: Session, llm: LlmConfig, userText: string, maxCalls = 30): Promise<TurnResult> {
   session.addUserText(userText);
@@ -73,15 +74,23 @@ function finish(session: Session, answer: string, llmCalls: number, toolCalls: n
   return { answer, check, llmCalls, toolCalls, budgetExhausted };
 }
 
-/** Keeps the prompt bounded: old bulky tool outputs and full-model arguments are replaced by a stub. */
-function elideOldOutputs(session: Session) {
+/**
+ * Keeps the prompt bounded: old bulky tool outputs, full-model arguments and images are replaced by a stub.
+ * An image counts as IMAGE_CHARS, about what it costs in tokens, not as the length of its base64 text.
+ */
+export function elideOldOutputs(session: Pick<Session, 'messages'>) {
   const messages = session.messages;
-  if (JSON.stringify(messages).length < CONTEXT_CHARS) return;
+  let images = 0;
+  const textChars = JSON.stringify(messages, (key, value) => key === 'image_url' ? (images++, undefined) : value).length;
+  if (textChars + images * IMAGE_CHARS < CONTEXT_CHARS) return;
   const keepFrom = messages.length - 8;
   messages.forEach((message, index) => {
     if (index >= keepFrom) return;
     if (message.role === 'tool' && message.content.length > 2000) {
       message.content = '{"elided":"Older tool output removed to save context; call the tool again if you need it."}';
+    }
+    if (message.role === 'user' && Array.isArray(message.content) && message.content.some(part => part.type === 'image_url')) {
+      message.content = 'Older images removed to save context; read them again with read_input if you need them.';
     }
     if (message.role === 'assistant') {
       for (const call of message.tool_calls ?? []) {
