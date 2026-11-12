@@ -1,6 +1,6 @@
 # StructureClaw (next)
 
-A structural-engineering agent with one loop, six tools and an automatic evidence ledger. The language model does the engineering reasoning. The verified StructureClaw engine does the mechanics. The ledger records where every number came from.
+A structural-engineering agent with one loop, seven tools and an automatic evidence ledger. The language model does the engineering reasoning. The verified StructureClaw engine does the mechanics. The ledger records where every number came from.
 
 ## Layout
 
@@ -21,6 +21,7 @@ A structural-engineering agent with one loop, six tools and an automatic evidenc
 | `restore_model` | Make an earlier version current | Version change |
 | `run_analysis` | Solve the current model | Run ID, model hash, solver version, full results |
 | `query_results` | Read displacements, reactions, section forces | Every value returned |
+| `run_python` | Run a script that uses the same tools through `sclaw`, for bulk work | The same records as the tools it calls |
 
 When the agent answers, every reported quantity is checked against the values `query_results` returned, and every run ID against the runs that exist. These checks are recorded, not enforced as gates. The only hard rule is that an invalid model cannot be solved.
 
