@@ -29,7 +29,7 @@ For 3-D use `"dimension": "3d"` and omit `plane`. Set every `analysis_control` s
 
 `{"id": "b1", "type": "beam", "nodes": ["n1", "n2"], "material": "M1", "section": "S1"}`
 
-- `type`: `beam` and `column` are frame members. `truss` and `brace` carry axial force only. The engine may also support `shell`, `wall`, `slab`, `solid` and `link`.
+- `type`: `beam` and `column` are frame members. `truss` and `brace` carry axial force only, and both are accepted as they are. Use the member type the inputs name; do not convert one into another. The engine may also support `shell`, `wall`, `slab`, `solid` and `link`.
 - Local x runs from the first node to the second. For a 2-D member without `rotation_angle`, local y is global +Y. In-plane bending is therefore about local y: it uses `Iy`, and the in-plane shear and moment are V3 and M2.
 - `rotation_angle` (degrees) rolls the section about local x. For 3-D members, follow the axis rules the task gives.
 - End releases apply to beam and column bending only: `"releases": {"i": {"ry": true}, "j": {"ry": true}, "reference_frame": "element-local"}`.
