@@ -1,6 +1,7 @@
 """Builds the non-benchmark dynamic probes (modal and time history) used to develop StructureClaw.
 
-The probes follow the benchmark's public task layout (public/t1, private/t1.json, an edition
+The probes (V3-STD-861 modal, V3-STD-862 time history; the evidence tools only accept V3-style IDs)
+follow the benchmark's public task layout (public/t1, private/t1.json, an edition
 manifest and a reference map), so bench/run.sh, bench/collect.ts and bench/grade.cjs run them
 unchanged. Reference values come from the benchmark's independent planar solver
 (scripts/pilot30/independent.py); OpenSees is not used.
@@ -104,11 +105,11 @@ def probes():
     modal_parameters = {'analysisType': 'modal', 'numModes': 2, 'direction': 'x'}
     transient_parameters = {'analysisType': 'time_history', 'timeStep': 0.02, 'duration': 2.0, 'dampingRatio': 0.05,
                             'direction': 'x', 'groundMotion': record(), 'groundMotionUnit': 'm/s2', 'monitorNodeIds': ['F2L']}
-    yield ('DP-01', 'modal', model, modal_parameters,
+    yield ('V3-STD-861', 'modal', model, modal_parameters,
            '规定求解引擎：OpenSees。按附件建立两跨两层钢筋混凝土平面框架（XZ 平面），第二层只覆盖左跨，顶层梁向右悬挑，右柱柱脚铰接，首层右跨设一根两端铰接斜撑。'
            '节点集中质量见 nodes.csv，质量仅计 X 向，不考虑自重和其他质量来源。按 analysis-parameters.json 做模态分析，'
            '报告前两阶 X 向振型的周期、频率和有效质量。')
-    yield ('DP-02', 'transient', model, transient_parameters,
+    yield ('V3-STD-862', 'transient', model, transient_parameters,
            '规定求解引擎：OpenSees。同一框架（附件）承受 X 向地面加速度 excitation.csv（m/s2，按行依次为 t=0、0.02 s…的采样），'
            '线弹性时程分析，Rayleigh 阻尼比 5%（按前两阶），时长和步长见 analysis-parameters.json。'
            '报告顶层左节点 F2L 在 t=0.4 s 的 X 向相对位移，以及 F2L 的 X 向带符号峰值相对位移及其时刻。')
@@ -219,7 +220,7 @@ def main():
         private.parent.mkdir()
         private.write_text(json.dumps(ref, ensure_ascii=False, indent=2) + '\n')
         references[f'{case_id}/t1'] = {'path': private.relative_to(out).as_posix(), 'sha256': sha(private.read_bytes())}
-        cases.append({'id': case_id, 'family': 'DYN', 'engine': 'OpenSees', 'analysis': kind, 'turns': [{'id': 't1'}]})
+        cases.append({'id': case_id, 'family': 'STD', 'engine': 'OpenSees', 'analysis': kind, 'turns': [{'id': 't1'}]})
     (out / 'manifest.json').write_text(json.dumps({'edition': 'structureclaw-dynamic-probes-v1', 'role': 'non-benchmark development probes',
                                                     'screening': screening, 'cases': cases}, indent=2) + '\n')
     (out / 'reference-map.json').write_text(json.dumps(references, indent=2) + '\n')

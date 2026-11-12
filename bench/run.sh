@@ -11,13 +11,16 @@ OUT=$(mkdir -p "$2" && cd "$2" && pwd)
 BENCH=$(cd "$3" && pwd)
 NAME=$(basename "$CASE")
 
+# Parallel cases share the collector files; each is written to a private name and renamed into place.
 mkdir -p "$OUT/collector"
+SOURCE="$BENCH/scripts/research300_v3/capture_structureclaw_worker_v32.py"
 WRAPPER="$OUT/collector/capture_structureclaw_worker_v32.py"
-[ -f "$WRAPPER" ] || cp "$BENCH/scripts/research300_v3/capture_structureclaw_worker_v32.py" "$WRAPPER"
+[ -f "$WRAPPER" ] || { cp "$SOURCE" "$WRAPPER.$$" && mv -f "$WRAPPER.$$" "$WRAPPER"; }
+cmp -s "$SOURCE" "$WRAPPER" || { echo "collection wrapper differs from $SOURCE" >&2; exit 1; }
 LAUNCHER="$OUT/collector/python-with-capture.sh"
 if [ ! -f "$LAUNCHER" ]; then
-  printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$ROOT/.venv/bin/python" "$WRAPPER" > "$LAUNCHER"
-  chmod +x "$LAUNCHER"
+  printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$ROOT/.venv/bin/python" "$WRAPPER" > "$LAUNCHER.$$"
+  chmod +x "$LAUNCHER.$$" && mv -f "$LAUNCHER.$$" "$LAUNCHER"
 fi
 
 [ -e "$OUT/cases/$NAME" ] && { echo "already collected: $OUT/cases/$NAME" >&2; exit 1; }
