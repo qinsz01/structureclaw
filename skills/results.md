@@ -20,4 +20,4 @@ Each load case or combination solved is a selection: `{"kind": "case" | "combina
 
 ## Reporting
 
-Report each value exactly as returned, with its unit. For an extreme or derived value, query the operands and say how you obtained it.
+Report each value exactly as returned, with its unit. For an extreme or derived value, query the operands and say how you obtained it. An extreme by magnitude (such as the largest absolute axial force) is reported as the governing operand's signed value, together with that operand's ID and selection.
