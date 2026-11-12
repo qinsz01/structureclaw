@@ -44,12 +44,15 @@ if (spec.sutDirty) throw new Error('Sessions ran from uncommitted code; commit f
 
 const worker = readFileSync(path.join(ROOT, 'engine/python/agent-skills/analysis/runtime/worker.py'));
 const wrapper = readFileSync(path.join(collection, 'collector/capture_structureclaw_worker_v32.py'));
+const probe = readFileSync(path.join(ROOT, 'engine/python/agent-skills/analysis/opensees-static/opensees_runtime.py'));
 const sourceManifest = write('source-manifest.json', {
   kind: 'research300-native-source-manifest',
   sutCommit: spec.sutCommit,
   files: [
     // The publisher finds the pinned worker by its original StructureClaw path. The bytes are the same file.
     { path: 'backend/src/agent-skills/analysis/runtime/worker.py', sha256: sha(worker), actualPath: 'engine/python/agent-skills/analysis/runtime/worker.py' },
+    // The capture wrapper records OpenSees availability probes, pinned to this runtime file.
+    { path: 'backend/src/agent-skills/analysis/opensees-static/opensees_runtime.py', sha256: sha(probe), actualPath: 'engine/python/agent-skills/analysis/opensees-static/opensees_runtime.py' },
     { path: 'collector/capture_structureclaw_worker_v32.py', sha256: sha(wrapper) },
   ],
   instrumentation: { captureWorkerSha256: sha(wrapper) },
