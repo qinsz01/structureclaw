@@ -51,7 +51,9 @@ for (const name of fs.readdirSync(path.join(collection, 'inventories')).sort()) 
         Object.assign(row, { passed: result.passed, outcome: result.outcome, result });
         if (result.passed) {
           try {
-            judge.oracleAnswer(JSON.parse(bytes), evidence.jobs);
+            // Scenario and project tasks read back the job groups the answer names, as qualify.cjs does.
+            const groups = evidence.answer.jobIdsByModel ?? evidence.answer.jobIdsByScenario ?? {};
+            judge.oracleAnswer(JSON.parse(bytes), evidence.jobs, groups);
             row.nativeReadback = 'passed';
           } catch (error) {
             Object.assign(row, { passed: false, outcome: 'native_readback_failed', error: { message: error.message } });
