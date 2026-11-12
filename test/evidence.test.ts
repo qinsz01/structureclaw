@@ -40,3 +40,12 @@ test('restraints are compared with input rows that name the same node', () => {
   const model = { nodes: [{ id: 'a', restraints: [true, true, true, true, true, true] }, { id: 'b', restraints: [true, true, true, true, true, true] }] };
   assert.deepEqual(supportConflicts(model, records).map(item => [item.node, item.input[0], item.source]), [['b', false, 't1/input.md']]);
 });
+
+test('restraints in a CSV table are read from named 0/1 columns', () => {
+  const records = recordsInText('t1/nodes.csv', 'node,x_m,z_m,ux_fixed,uy_fixed,uz_fixed,rx_fixed,ry_fixed,rz_fixed,note\nB2,11.7,0,1,1,1,1,0,1,"pinned, base"\n');
+  assert.equal(records.length, 1);
+  const swapped = { nodes: [{ id: 'B2', restraints: [true, true, true, false, true, true] }] };
+  assert.deepEqual(supportConflicts(swapped, records).map(item => item.input), [[true, true, true, true, false, true]]);
+  const right = { nodes: [{ id: 'B2', restraints: [true, true, true, true, false, true] }] };
+  assert.equal(supportConflicts(right, records).length, 0);
+});

@@ -30,8 +30,8 @@ export function numbersInJson(source: string, value: unknown, pointer = ''): Sou
   return [];
 }
 
-/** A row or object in the inputs that names an entity, e.g. a node table row. */
-export interface InputRecord { source: string; id: string; text: string }
+/** A row or object in the inputs that names an entity, e.g. a node table row; CSV rows keep their header. */
+export interface InputRecord { source: string; id: string; text: string; fields?: Record<string, string> }
 
 export function recordsInJson(source: string, value: unknown): InputRecord[] {
   if (Array.isArray(value)) {
@@ -46,11 +46,45 @@ export function recordsInJson(source: string, value: unknown): InputRecord[] {
   return [];
 }
 
+function csvCells(line: string): string[] {
+  const cells: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (quoted && char === '"' && line[i + 1] === '"') { cell += '"'; i++; }
+    else if (char === '"') quoted = !quoted;
+    else if (char === ',' && !quoted) { cells.push(cell.trim()); cell = ''; }
+    else cell += char;
+  }
+  return [...cells, cell.trim()];
+}
+
 export function recordsInText(source: string, text: string): InputRecord[] {
-  return text.split('\n').flatMap(line => {
+  const lines = text.split(/\r?\n/).filter(line => line.trim());
+  const markdown = lines.flatMap(line => {
     const cells = line.split('|').map(cell => cell.trim()).filter(Boolean);
     return line.includes('|') && cells.length > 1 ? [{ source, id: cells[0], text: line }] : [];
   });
+  // A CSV table: a header of names, then rows with as many cells.
+  const rows = lines.map(csvCells);
+  const header = rows[0];
+  const csv = header && header.length > 1 && header.every(cell => cell && Number.isNaN(Number(cell))) && rows.slice(1).every(row => row.length === header.length)
+    ? rows.slice(1).map((row, index) => ({ source, id: row[0], text: lines[index + 1], fields: Object.fromEntries(header.map((name, column) => [name, row[column]])) }))
+    : [];
+  return [...markdown, ...csv];
+}
+
+const DOFS = ['ux', 'uy', 'uz', 'rx', 'ry', 'rz'];
+
+/** Six restraint flags from a record: named columns such as ux_fixed (1/0, true/false), or six true/false values in order. */
+function restraintFlags(record: InputRecord): boolean[] | undefined {
+  if (record.fields) {
+    const columns = DOFS.map(dof => Object.keys(record.fields!).find(name => name.toLowerCase().includes(dof) && /fix|restr|constr|support/i.test(name)));
+    if (columns.every(Boolean)) return columns.map(column => /^(1|true|yes|y|fixed)$/i.test(record.fields![column!]));
+  }
+  const flags = record.text.match(/\b(true|false)\b/g) ?? [];
+  return flags.length === 6 ? flags.map(flag => flag === 'true') : undefined;
 }
 
 export interface SupportConflict { node: string; model: boolean[]; input: boolean[]; source: string }
@@ -61,8 +95,8 @@ export function supportConflicts(model: Record<string, any>, records: InputRecor
   for (const node of model.nodes ?? []) {
     const mine = Array.from({ length: 6 }, (_, index) => Boolean(node.restraints?.[index]));
     const rows = records.filter(record => record.id === node.id)
-      .map(record => ({ source: record.source, flags: (record.text.match(/\b(true|false)\b/g) ?? []).map(flag => flag === 'true') }))
-      .filter(row => row.flags.length === 6);
+      .map(record => ({ source: record.source, flags: restraintFlags(record) }))
+      .filter((row): row is { source: string; flags: boolean[] } => row.flags !== undefined);
     if (!rows.length || rows.some(row => row.flags.every((flag, index) => flag === mine[index]))) continue;
     const last = rows[rows.length - 1];
     conflicts.push({ node: String(node.id), model: mine, input: last.flags, source: last.source });
