@@ -23,7 +23,7 @@ For 3-D use `"dimension": "3d"` and omit `plane`. Set every `analysis_control` s
 
 ## Nodes
 
-`{"id": "n1", "x": 0, "y": 0, "z": 3.6, "restraints": [ux, uy, uz, rx, ry, rz]}`, where `true` means fixed. A free node of a 2-D frame is `[false, true, false, true, false, true]`. For dynamic analysis, a node may carry `"mass"` in tonne; see the engines reference.
+`{"id": "n1", "x": 0, "y": 0, "z": 3.6, "restraints": [ux, uy, uz, rx, ry, rz]}`, where `true` means fixed. A free node of a 2-D frame is `[false, true, false, true, false, true]`. Where only truss or brace members meet, rotations are inactive: restrain all three, as in `[false, true, false, true, true, true]`. For dynamic analysis, a node may carry `"mass"` in tonne; see the engines reference.
 
 ## Elements
 
@@ -41,7 +41,7 @@ For 3-D use `"dimension": "3d"` and omit `plane`. Set every `analysis_control` s
 
 Copy the fields the inputs give. Do not add labels they do not state, such as `grade`.
 
-`nu` is required and must be below 0.5. If only E and G are given, use nu = E/(2G) − 1 and declare it. `category` is steel, concrete, rebar or other; inputs often call it `type`, and it must be carried over.
+`nu` is required and must be below 0.5. If only E and G are given, use nu = E/(2G) − 1 and declare it. `category` is steel, concrete, rebar or other, and every material has one. Inputs often call it `type`, and it must be carried over. If the inputs do not name it, identify it from the stated properties (E of about 206000 MPa with rho 7850 is steel) and declare that in `assumptions`.
 
 ## Sections
 

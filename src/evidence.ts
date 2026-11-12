@@ -212,6 +212,8 @@ export interface AnswerCheck {
   /** Reported under a different ID than the query that produced the value. */
   relabelled: Array<{ reported: string; queried: string }>;
   unknownRunIds: string[];
+  /** Listed run IDs that none of the reported quantities came from, e.g. runs of a superseded model. */
+  unusedRunIds: string[];
 }
 
 /** The exact text of the answer's JSON object: the whole reply, a fenced block, or the outermost braces. */
@@ -233,23 +235,27 @@ export function parseAnswerJson(text: string): Record<string, any> | undefined {
   return json === undefined ? undefined : JSON.parse(json);
 }
 
-/** Every reported quantity should equal a queried value (or an input value); every run ID should exist. */
+/** Every reported quantity should equal a queried value (or an input value); every run ID should exist and supply a reported value. */
 export function checkAnswer(text: string, queries: QueryRecord[], runIds: string[], sources: SourceNumber[]): AnswerCheck {
   const answer = parseAnswerJson(text);
-  const check: AnswerCheck = { format: answer ? 'json' : 'text', quantities: 0, fromQueries: 0, fromInputs: 0, unbound: [], relabelled: [], unknownRunIds: [] };
+  const check: AnswerCheck = { format: answer ? 'json' : 'text', quantities: 0, fromQueries: 0, fromInputs: 0, unbound: [], relabelled: [], unknownRunIds: [], unusedRunIds: [] };
   if (!answer) return check;
   for (const id of answer.runIds ?? []) if (!runIds.includes(String(id))) check.unknownRunIds.push(String(id));
+  const usedRuns = new Set<string>();
   for (const item of answer.quantities ?? []) {
     check.quantities++;
     const value = Number(item?.value);
     const close = (query: QueryRecord) => Math.abs(query.value - value) <= 1e-6 * Math.abs(query.value) + 1e-12;
     const byId = queries.filter(query => query.id === item?.id);
     const match = byId.length ? byId.find(close) : queries.find(close);
+    // Equal values from several runs all count, so a run is unused only if it supplied none of them.
+    for (const query of byId.length ? byId : queries) if (close(query)) usedRuns.add(query.runId);
     if (match) {
       check.fromQueries++;
       if (!byId.length && match.id) check.relabelled.push({ reported: String(item?.id), queried: match.id });
     } else if (sources.some(source => same(source.value, value))) check.fromInputs++;
     else check.unbound.push(String(item?.id));
   }
+  if (usedRuns.size) check.unusedRunIds = (answer.runIds ?? []).map(String).filter((id: string) => runIds.includes(id) && !usedRuns.has(id));
   return check;
 }

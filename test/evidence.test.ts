@@ -30,6 +30,10 @@ test('answer numbers must come from queries under the same ID, and run IDs must 
   assert.deepEqual([bad.unbound, bad.unknownRunIds], [['q1'], ['r9']]);
   const renamed = checkAnswer('{"runIds":["r1"],"quantities":[{"id":"q-other","value":-0.0045,"unit":"m"}]}', queries, ['r1'], []);
   assert.deepEqual(renamed.relabelled, [{ reported: 'q-other', queried: 'q1' }]);
+  // A run of a superseded model that supplied no reported value is flagged.
+  const rerun = [...queries, { runId: 'r2', id: 'q1', selection: {}, location: {}, component: 'uz', value: -0.0051, unit: 'm' }];
+  const stale = checkAnswer('{"runIds":["r1","r2"],"quantities":[{"id":"q1","value":-0.0051,"unit":"m"}]}', rerun, ['r1', 'r2'], []);
+  assert.deepEqual(stale.unusedRunIds, ['r1']);
 });
 
 test('restraints are compared with input rows that name the same node', () => {
