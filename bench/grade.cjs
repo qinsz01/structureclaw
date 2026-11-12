@@ -17,7 +17,7 @@ const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const manifest = read(path.join(edition, 'manifest.json'));
 const refs = read(path.join(edition, 'reference-map.json'));
-fs.mkdirSync(output);
+fs.mkdirSync(path.join(output, 'published'), { recursive: true });
 
 const rows = [];
 for (const name of fs.readdirSync(path.join(collection, 'inventories')).sort()) {
