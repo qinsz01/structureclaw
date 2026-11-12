@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { checkAnswer, numbersInJson, numbersInText, traceModel } from '../src/evidence.ts';
+import { cantilever } from './fixtures.ts';
+
+test('identifiers are not read as numbers', () => {
+  const values = numbersInText('t', '节点 n0-1 采用 Q355，层高 3.6 m，荷载 -10 kN/m，跨度6m').map(item => item.value);
+  assert.deepEqual(values, [3.6, -10, 6]);
+});
+
+test('model numbers are traced to inputs, declared, or reported', () => {
+  const sources = [
+    ...numbersInJson('input.json', { span: 3, E: 200000, G: 76923.08, nu: 0.3, rho: 7850, A: 0.01, I: 0.0001, J: 0.0002 }),
+    ...numbersInText('message', 'tip load 10 kN downward'),
+  ];
+  const first = traceModel(cantilever, sources, []);
+  assert.equal(first.untraced.length, 0, JSON.stringify(first.untraced));
+  const moved = structuredClone(cantilever);
+  moved.nodes[1].z = 7.2;
+  const second = traceModel(moved, sources, []);
+  assert.deepEqual(second.untraced, [{ path: 'nodes[1].z', value: 7.2 }]);
+  assert.equal(traceModel(moved, sources, [{ path: 'nodes[*].z', reason: 'two storeys of 3.6 m' }]).untraced.length, 0);
+});
+
+test('answer numbers must come from queries and run IDs must exist', () => {
+  const queries = [{ runId: 'r1', id: 'q1', selection: {}, location: {}, component: 'uz', value: -0.0045, unit: 'm' }];
+  const good = checkAnswer('{"runIds":["r1"],"quantities":[{"id":"q1","value":-0.0045,"unit":"m"}]}', queries, ['r1'], []);
+  assert.deepEqual([good.format, good.fromQueries, good.unbound.length, good.unknownRunIds.length], ['json', 1, 0, 0]);
+  const bad = checkAnswer('```json\n{"runIds":["r9"],"quantities":[{"id":"q1","value":-0.0046,"unit":"m"}]}\n```', queries, ['r1'], []);
+  assert.deepEqual([bad.unbound, bad.unknownRunIds], [['q1'], ['r9']]);
+});

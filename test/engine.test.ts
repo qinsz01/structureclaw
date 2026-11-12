@@ -1,0 +1,29 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { analyze, readValue, selectionsFor, validateModel } from '../src/engine.ts';
+import { cantilever } from './fixtures.ts';
+
+test('a valid model passes and a broken reference is reported', async () => {
+  assert.equal((await validateModel(cantilever)).valid, true);
+  const broken = structuredClone(cantilever);
+  broken.elements[0].nodes = ['a', 'missing'];
+  const result = await validateModel(broken);
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.length > 0);
+});
+
+test('cantilever tip deflection and root forces match the closed form', async () => {
+  const selections = selectionsFor(cantilever);
+  assert.deepEqual(selections.map(item => item.key), ['case:P']);
+  const results = await analyze(cantilever, 'builtin-opensees', 'static', selections);
+  const result = results['case:P'];
+  assert.notEqual(result.success, false);
+  const tip = readValue(cantilever, result, { kind: 'node', id: 'b' }, 'uz');
+  assert.ok(Math.abs(tip.value + 0.0045) < 1e-9, `uz = ${tip.value}`);
+  assert.equal(tip.unit, 'm');
+  assert.ok(Math.abs(readValue(cantilever, result, { kind: 'node', id: 'a' }, 'Fz').value - 10) < 1e-9);
+  const moment = readValue(cantilever, result, { kind: 'member', id: 'e1', positionM: 0, side: 'right' }, 'M2');
+  assert.ok(Math.abs(Math.abs(moment.value) - 30) < 1e-9, `M2 = ${moment.value}`);
+  const shear = readValue(cantilever, result, { kind: 'member', id: 'e1', positionM: 3, side: 'left' }, 'V3');
+  assert.ok(Math.abs(Math.abs(shear.value) - 10) < 1e-9, `V3 = ${shear.value}`);
+});

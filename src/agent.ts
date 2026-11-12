@@ -1,0 +1,83 @@
+// The agent: one loop of model calls and tool calls per user turn.
+import { createHash } from 'node:crypto';
+import { complete, type ContentPart, type LlmConfig } from './llm.ts';
+import { TOOL_SPECS, runTool } from './tools.ts';
+import { checkAnswer, type AnswerCheck } from './evidence.ts';
+import type { Session } from './session.ts';
+
+export interface TurnResult { answer: string; check: AnswerCheck; llmCalls: number; toolCalls: number; budgetExhausted: boolean }
+
+const CONTEXT_CHARS = 400_000;
+
+export async function runTurn(session: Session, llm: LlmConfig, userText: string, maxCalls = 30): Promise<TurnResult> {
+  session.addUserText(userText);
+  let llmCalls = 0;
+  let toolCalls = 0;
+  let evidenceRetry = false;
+  while (llmCalls < maxCalls) {
+    const reply = await complete(llm, session.messages, TOOL_SPECS, session.log);
+    llmCalls++;
+    reply.toolCalls.forEach((call, index) => { call.id ||= `call_${llmCalls}_${index}`; });
+    session.messages.push({ role: 'assistant', content: reply.content || null, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls } : {}) });
+
+    if (!reply.toolCalls.length) {
+      if (reply.finishReason === 'length') {
+        session.messages.push({ role: 'user', content: 'Your reply hit the output limit. Continue, more concisely.' });
+        continue;
+      }
+      const check = checkAnswer(reply.content, session.queries, [...session.runs.keys()], session.sources);
+      if ((check.unbound.length || check.unknownRunIds.length) && !evidenceRetry) {
+        evidenceRetry = true;
+        session.messages.push({ role: 'user', content: 'Evidence check before your answer is accepted. '
+          + (check.unbound.length ? `These quantities match no value returned by query_results: ${check.unbound.join(', ')}. ` : '')
+          + (check.unknownRunIds.length ? `These runIds do not exist: ${check.unknownRunIds.join(', ')}. ` : '')
+          + 'Query or correct them, then give the final answer again in the required format.' });
+        continue;
+      }
+      return finish(session, reply.content, llmCalls, toolCalls, false);
+    }
+
+    const images: string[] = [];
+    for (const call of reply.toolCalls) {
+      const output = await runTool(call.function.name, call.function.arguments, session);
+      toolCalls++;
+      session.messages.push({ role: 'tool', tool_call_id: call.id, content: output.text });
+      images.push(...output.images ?? []);
+    }
+    if (images.length) {
+      const parts: ContentPart[] = [{ type: 'text', text: 'Images requested with read_input:' }, ...images.map(url => ({ type: 'image_url' as const, image_url: { url } }))];
+      session.messages.push({ role: 'user', content: parts });
+    }
+    elideOldOutputs(session);
+    session.saveTranscript();
+  }
+  session.messages.push({ role: 'user', content: 'The call budget for this turn is used up. Give your final answer now from the results you already have.' });
+  const reply = await complete(llm, session.messages, [], session.log);
+  session.messages.push({ role: 'assistant', content: reply.content });
+  return finish(session, reply.content, llmCalls + 1, toolCalls, true);
+}
+
+function finish(session: Session, answer: string, llmCalls: number, toolCalls: number, budgetExhausted: boolean): TurnResult {
+  const check = checkAnswer(answer, session.queries, [...session.runs.keys()], session.sources);
+  session.ledger.add('answer', { sha256: createHash('sha256').update(answer).digest('hex'), chars: answer.length, check, llmCalls, toolCalls, budgetExhausted });
+  session.saveTranscript();
+  return { answer, check, llmCalls, toolCalls, budgetExhausted };
+}
+
+/** Keeps the prompt bounded: old bulky tool outputs and full-model arguments are replaced by a stub. */
+function elideOldOutputs(session: Session) {
+  const messages = session.messages;
+  if (JSON.stringify(messages).length < CONTEXT_CHARS) return;
+  const keepFrom = messages.length - 8;
+  messages.forEach((message, index) => {
+    if (index >= keepFrom) return;
+    if (message.role === 'tool' && message.content.length > 2000) {
+      message.content = '{"elided":"Older tool output removed to save context; call the tool again if you need it."}';
+    }
+    if (message.role === 'assistant') {
+      for (const call of message.tool_calls ?? []) {
+        if (call.function.arguments.length > 4000) call.function.arguments = '{"elided":true}';
+      }
+    }
+  });
+}

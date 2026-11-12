@@ -1,0 +1,119 @@
+// Bridge to the verified engine: Python workers for validation and analysis,
+// TypeScript result recovery for member section forces.
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { enrichResultData, queryPhysicalResponse } from '../engine/ts/result-data.ts';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PYTHON = process.env.SCLAW_PYTHON ?? path.join(ROOT, '.venv/bin/python');
+const ANALYSIS_WORKER = path.join(ROOT, 'engine/python/agent-skills/analysis/runtime/worker.py');
+const PROTOCOL_WORKER = path.join(ROOT, 'engine/python/skill-shared/python/structure_protocol/worker.py');
+
+export type Json = Record<string, any>;
+export const ENGINES: Record<string, string> = { opensees: 'builtin-opensees', pkpm: 'builtin-pkpm', yjk: 'builtin-yjk' };
+export interface Selection { key: string; kind: 'case' | 'combination' | 'analysis'; id: string }
+
+function callWorker(worker: string, payload: Json, timeoutMs = 15 * 60_000): Promise<Json> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(PYTHON, [worker], { env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', () => {
+      clearTimeout(timer);
+      const last = stdout.trim().split('\n').pop() ?? '';
+      try {
+        resolve(JSON.parse(last));
+      } catch {
+        reject(new Error(`Worker returned no JSON. stderr: ${stderr.slice(-1500)}`));
+      }
+    });
+    child.stdin.end(JSON.stringify(payload));
+  });
+}
+
+export async function validateModel(model: Json): Promise<{ valid: boolean; errors: string[]; stats?: Json }> {
+  const reply = await callWorker(PROTOCOL_WORKER, { action: 'validate', input: { model } }, 120_000);
+  if (reply.ok) return { valid: true, errors: [], stats: reply.data.stats };
+  const detail = Array.isArray(reply.detail) ? reply.detail : [];
+  const errors = detail.length
+    ? detail.map((item: Json) => `${(item.loc ?? []).join('.')}: ${item.msg}`)
+    : [`${reply.errorCode}: ${reply.message}`];
+  return { valid: false, errors };
+}
+
+export function selectionsFor(model: Json, loadCases?: string[], combinations?: string[]): Selection[] {
+  const cases: string[] = (model.load_cases ?? []).map((item: Json) => String(item.id));
+  const combos: string[] = (model.load_combinations ?? []).map((item: Json) => String(item.id));
+  const pickCases = loadCases ?? (combinations ? [] : cases);
+  const pickCombos = combinations ?? (loadCases ? [] : combos);
+  for (const id of pickCases) if (!cases.includes(id)) throw new Error(`Load case not in model: ${id}`);
+  for (const id of pickCombos) if (!combos.includes(id)) throw new Error(`Load combination not in model: ${id}`);
+  const selections: Selection[] = [
+    ...pickCases.map(id => ({ key: `case:${id}`, kind: 'case' as const, id })),
+    ...pickCombos.map(id => ({ key: `combination:${id}`, kind: 'combination' as const, id })),
+  ];
+  return selections.length ? selections : [{ key: 'analysis:default', kind: 'analysis', id: 'default' }];
+}
+
+/** Runs one engine call per selection, as the original runtime did for Python engines. */
+export async function analyze(model: Json, engineId: string, type: string, selections: Selection[]): Promise<Record<string, Json>> {
+  if (engineId !== ENGINES.opensees) throw new Error(`${engineId} needs the Windows native host, which this prototype does not connect yet`);
+  const results: Record<string, Json> = {};
+  for (const selection of selections) {
+    const parameters = selection.kind === 'case' ? { loadCaseIds: [selection.id] }
+      : selection.kind === 'combination' ? { loadCombinationId: selection.id } : {};
+    const reply = await callWorker(ANALYSIS_WORKER, { action: 'analyze', input: { type, model, parameters, engineId } });
+    const response: Json = reply.ok ? reply.data
+      : { success: false, error_code: reply.errorCode, message: reply.message, detail: reply.detail, data: {} };
+    const data = response.success === false ? response.data ?? {} : enrichResultData(model, response, selection as unknown as Json);
+    results[selection.key] = { ...response, data, selection };
+  }
+  return results;
+}
+
+const DISPLACEMENTS = ['ux', 'uy', 'uz', 'rx', 'ry', 'rz'];
+const REACTIONS = ['Fx', 'Fy', 'Fz', 'Mx', 'My', 'Mz'];
+const SECTION_FORCES = ['N', 'V2', 'V3', 'T', 'M2', 'M3'];
+
+export interface Location { kind: 'node' | 'member'; id: string; positionM?: number; side?: 'left' | 'right' }
+
+/** Reads one value in the engine's native units: m, rad, kN, kN.m. */
+export function readValue(model: Json, result: Json, location: Location, component: string): { value: number; unit: string; method: string } {
+  const data = result.data ?? {};
+  if (location.kind === 'node') {
+    if (DISPLACEMENTS.includes(component)) {
+      const value = data.displacements?.[location.id]?.[component];
+      if (typeof value !== 'number') throw new Error(`No ${component} displacement at node ${location.id}`);
+      return { value, unit: component.startsWith('u') ? 'm' : 'rad', method: 'solver-direct' };
+    }
+    if (REACTIONS.includes(component)) {
+      const value = data.reactions?.[location.id]?.[component.toLowerCase()];
+      if (typeof value !== 'number') throw new Error(`No ${component} reaction at node ${location.id} (is it restrained?)`);
+      return { value, unit: component.startsWith('F') ? 'kN' : 'kN.m', method: 'solver-direct' };
+    }
+    throw new Error(`Unknown node component ${component}; use ${[...DISPLACEMENTS, ...REACTIONS].join(', ')}`);
+  }
+  if (!SECTION_FORCES.includes(component)) throw new Error(`Unknown member component ${component}; use ${SECTION_FORCES.join(', ')}`);
+  if (typeof location.positionM !== 'number') throw new Error('Member queries need positionM (m from the first node)');
+  const response = queryPhysicalResponse(model, result, location.id, location.positionM, location.side ?? 'right') as Json;
+  const value = response.sample?.[component];
+  if (typeof value !== 'number') throw new Error(`No ${component} at ${location.id} x=${location.positionM}`);
+  return { value, unit: component.startsWith('M') || component === 'T' ? 'kN.m' : 'kN', method: `${response.method}/${response.state}` };
+}
+
+const UNIT_SCALE: Record<string, [string, number]> = {
+  m: ['m', 1], mm: ['m', 1000], rad: ['rad', 1], kN: ['kN', 1], N: ['kN', 1000],
+  'kN.m': ['kN.m', 1], 'kN*m': ['kN.m', 1], 'kN·m': ['kN.m', 1], 'N.m': ['kN.m', 1000], 'N*m': ['kN.m', 1000],
+};
+
+export function convert(value: number, unit: string, wanted?: string): { value: number; unit: string } {
+  if (!wanted || wanted === unit) return { value, unit };
+  const rule = UNIT_SCALE[wanted];
+  if (!rule || rule[0] !== unit) throw new Error(`Cannot convert ${unit} to ${wanted}`);
+  return { value: value * rule[1], unit: wanted };
+}

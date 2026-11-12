@@ -1,0 +1,7 @@
+node_modules/
+.venv/
+runs/
+*.local.json
+.env
+__pycache__/
+*.pyc
