@@ -3,7 +3,7 @@ export interface Attachment { id: string; name: string; bytes: number; inputName
 export type Progress = { type: 'model_start'; call: number } | { type: 'thought'; call: number; reasoning: string; text: string }
   | { type: 'tool_start' | 'tool_end'; name: string; callId: string; args?: unknown; output?: unknown }
 export interface Turn { id: string; text: string; attachments: Attachment[]; status: 'running' | 'completed' | 'failed'; events: Progress[]; answer?: string; error?: string }
-export interface Conversation extends ConversationSummary { turns: Turn[]; attachments: Attachment[] }
+export interface Conversation extends ConversationSummary { disabled?: string[]; turns: Turn[]; attachments: Attachment[] }
 export interface ModelVersion { version: number; hash: string; valid: boolean; errors: string[]; model: Record<string, unknown> }
 export interface Run { runId: string; modelVersion: number; success: boolean; executionStatus: string; selectedResultKey: string;
   request: { model: Record<string, unknown>; type?: string; parameters?: { analysisType?: string } }; results: Record<string, { success: boolean; message?: string; data?: Record<string, unknown> }>;

@@ -5,6 +5,7 @@ import { DialogShell } from '@/components/ui/dialog-shell'
 import { Button } from '@/components/ui/button'
 import { LlmSettingsPanel } from './llm-settings-panel'
 import { AppearanceSettingsPanel } from './appearance-settings-panel'
+import { ExperimentSettingsPanel } from './experiment-settings-panel'
 import { useI18n } from '@/lib/i18n'
 import { request, type Settings } from '@/lib/web-api'
 import { cn } from '@/lib/utils'
@@ -20,8 +21,8 @@ function DataSettingsPanel() {
 export function WorkspaceSettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useI18n()
   const tabBaseId = useId()
-  const [activeTab, setActiveTab] = useState<'llm' | 'appearance' | 'data'>('llm')
-  const tabs = { llm: { label: t('settingsModel'), panel: <LlmSettingsPanel /> }, appearance: { label: t('settingsAppearance'), panel: <AppearanceSettingsPanel /> }, data: { label: t('settingsData'), panel: <DataSettingsPanel /> } }
+  const [activeTab, setActiveTab] = useState<'llm' | 'appearance' | 'data' | 'experiment'>('llm')
+  const tabs = { llm: { label: t('settingsModel'), panel: <LlmSettingsPanel /> }, appearance: { label: t('settingsAppearance'), panel: <AppearanceSettingsPanel /> }, data: { label: t('settingsData'), panel: <DataSettingsPanel /> }, experiment: { label: t('settingsExperiment'), panel: <ExperimentSettingsPanel /> } }
   return <DialogShell open={open} title={t('workspaceSettingsDialogTitle')} description={t('workspaceSettingsDialogDesc')} closeLabel={t('closeLabel')} onClose={onClose} className="max-w-7xl">
     <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label={t('workspaceSettingsDialogTitle')} onKeyDown={event => {
       const keys = Object.keys(tabs) as (keyof typeof tabs)[]

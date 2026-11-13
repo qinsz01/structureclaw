@@ -331,3 +331,44 @@ test('HTTP progress retains arguments for every tool in the same model reply', a
   const restored = await (await fetch(url)).json();
   assert.deepEqual(restored.turns[0].events.filter((event: any) => event.type === 'tool_start'), starts);
 });
+
+test('HTTP experiment: new conversations pin settings across changes, restart and follow-up; legacy defaults on', async t => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'sclaw-web-experiment-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const seen: Record<string, any>[] = [];
+  const fake = createFakeLlm(async (_messages, body) => { seen.push(body); });
+  const baseUrl = await listen(fake); t.after(() => close(fake));
+  const options = { dataDir, llm: { baseUrl, apiKey: TEST_KEY, model: 'fake' } };
+  let server = createWebServer(options); let origin = await listen(server); t.after(() => close(server));
+  const experiment = () => `${origin}/api/experiment`;
+  const create = async () => (await (await fetch(`${origin}/api/conversations`, { method: 'POST' })).json()).id as string;
+  assert.deepEqual(await (await fetch(experiment())).json(), { disabled: [] });
+  assert.equal((await fetch(experiment(), json({ disabled: ['unknown'] }))).status, 400);
+  assert.equal((await fetch(experiment(), json({ disabled: 'evidence' }))).status, 400);
+  const legacy = await create();
+  assert.equal((await fetch(experiment(), json({ disabled: ['versions', 'evidence'] }))).status, 200);
+  const first = await create();
+  assert.deepEqual(Session.open(path.join(dataDir, first)).disabled, new Set(['evidence', 'versions']));
+  assert.deepEqual(JSON.parse(readFileSync(path.join(dataDir, first, 'web.json'), 'utf8')).disabled, ['evidence', 'versions']);
+  await fetch(experiment(), json({ disabled: ['scripting'] }));
+  const second = await create();
+  assert.deepEqual((await (await fetch(`${origin}/api/conversations/${first}`)).json()).disabled, ['evidence', 'versions']);
+  assert.equal(existsSync(path.join(dataDir, 'llm.json')), false);
+  // A pre-feature conversation has neither field; opening it must not inherit new defaults.
+  for (const name of ['session.json', 'web.json']) {
+    const file = path.join(dataDir, legacy, name); const state = JSON.parse(readFileSync(file, 'utf8'));
+    delete state.disabled; writeFileSync(file, JSON.stringify(state));
+  }
+  await close(server); server = createWebServer(options); origin = await listen(server);
+  assert.deepEqual(await (await fetch(experiment())).json(), { disabled: ['scripting'] });
+  for (const [id, expected] of [[first, ['evidence', 'versions']], [second, ['scripting']], [legacy, []]] as [string, string[]][]) {
+    const url = `${origin}/api/conversations/${id}`;
+    assert.deepEqual((await (await fetch(url)).json()).disabled, expected);
+    await events(await fetch(`${url}/turns`, json({ text: 'Continue.' })), () => {});
+    const restored = Session.open(path.join(dataDir, id));
+    assert.deepEqual([...restored.disabled], expected);
+    const tools = seen.at(-1)!.tools.map((tool: any) => tool.function.name);
+    assert.equal(tools.includes('restore_model'), !expected.includes('versions'));
+    assert.equal(tools.includes('run_python'), !expected.includes('scripting'));
+  }
+});

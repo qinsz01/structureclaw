@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { runTurn, type TurnEvent } from './agent.ts';
 import { Session } from './session.ts';
 import type { LlmConfig } from './llm.ts';
+import { parseDisabled } from './ablation.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ID = /^[a-f0-9-]{36}$/;
@@ -15,7 +16,7 @@ const MAX_UPLOAD = 20 * 1024 * 1024;
 interface Attachment { id: string; name: string; bytes: number; inputName: string; textName?: string; warning?: string }
 type WebEvent = TurnEvent & { args?: unknown; output?: unknown };
 interface WebTurn { id: string; text: string; attachments: Attachment[]; status: 'running' | 'completed' | 'failed'; events: WebEvent[]; answer?: string; error?: string }
-interface Conversation { id: string; title: string; createdAt: string; updatedAt: string; attachments: Attachment[]; turns: WebTurn[] }
+interface Conversation { disabled?: string[]; id: string; title: string; createdAt: string; updatedAt: string; attachments: Attachment[]; turns: WebTurn[] }
 export interface ServerOptions { llm?: LlmConfig; llmConfigPath?: string; dataDir?: string; staticDir?: string; systemPrompt?: string }
 class RequestError extends Error { constructor(readonly status: number, message: string) { super(message); } }
 
@@ -63,6 +64,8 @@ export function createWebServer(options: ServerOptions) {
     endpoint.username = ''; endpoint.password = ''; endpoint.search = ''; endpoint.hash = '';
     return { model: llm.model, baseUrl: endpoint.toString().replace(/\/$/, ''), hasApiKey: Boolean(llm.apiKey), dataDir };
   };
+  const experimentFile = path.join(dataDir, 'experiment.json');
+  let disabled = parseDisabled(existsSync(experimentFile) ? JSON.parse(readFileSync(experimentFile, 'utf8')).disabled : []);
   const sessions = new Map<string, Session>();
   const busy = new Set<string>();
   const dir = (id: string) => path.join(dataDir, id);
@@ -78,6 +81,7 @@ export function createWebServer(options: ServerOptions) {
   function load(id: string): Conversation {
     if (!ID.test(id) || !existsSync(metaFile(id))) throw new RequestError(404, 'Conversation not found');
     const meta: Conversation = JSON.parse(readFileSync(metaFile(id), 'utf8'));
+    meta.disabled ??= [];
     if (!busy.has(id)) {
       let changed = false;
       for (const turn of meta.turns) if (turn.status === 'running') {
@@ -111,6 +115,17 @@ export function createWebServer(options: ServerOptions) {
       const url = new URL(request.url ?? '/', `http://${host}`);
       const parts = url.pathname.split('/').filter(Boolean);
       const method = request.method;
+      if (url.pathname === '/api/experiment') {
+        if (method === 'GET') return json(response, 200, { disabled: [...disabled] });
+        if (method === 'POST') {
+          const input = await jsonBody(request);
+          if (!Array.isArray(input.disabled) || !input.disabled.every(name => typeof name === 'string')) throw new RequestError(400, 'Expected disabled feature names');
+          let next: Set<string>;
+          try { next = parseDisabled(input.disabled); } catch (error) { throw new RequestError(400, (error as Error).message); }
+          save(experimentFile, { disabled: [...next] }); disabled = next;
+          return json(response, 200, { disabled: [...disabled] });
+        }
+      }
       if (url.pathname === '/api/settings') {
         if (method === 'GET') return json(response, 200, settingsView());
         if (method === 'POST') {
@@ -145,8 +160,8 @@ export function createWebServer(options: ServerOptions) {
         if (method === 'POST') {
           const id = randomUUID();
           const now = new Date().toISOString();
-          const meta: Conversation = { id, title: 'New conversation', createdAt: now, updatedAt: now, attachments: [], turns: [] };
-          const session = new Session(dir(id), prompt);
+          const meta: Conversation = { id, title: 'New conversation', createdAt: now, updatedAt: now, attachments: [], turns: [], disabled: [...disabled] };
+          const session = new Session(dir(id), prompt, new Set(disabled));
           session.saveState(); sessions.set(id, session); save(metaFile(id), meta);
           return json(response, 201, summary(meta));
         }

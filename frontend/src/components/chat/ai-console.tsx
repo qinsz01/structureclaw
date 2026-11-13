@@ -2,6 +2,7 @@
 
 import { cn } from '@/lib/utils'
 import { useConsoleState } from './console/use-console-state'
+import { AblationLabel } from './console/ablation-label'
 import { ConsoleComposer } from './console/console-composer'
 import { HistorySidebar } from './console/history-sidebar'
 import { IdleWelcome } from './console/idle-welcome'
@@ -19,6 +20,7 @@ export function AIConsole() {
     <HistorySidebar state={state} handleNewConversation={() => state.safe(state.createConversation)}
       handleSelectConversation={state.openConversation} handleDeleteConversation={state.deleteConversation} />
     <section data-testid="console-chat-panel" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-x border-border/50 bg-card/95 dark:border-white/5 dark:bg-slate-950/90">
+      <AblationLabel disabled={state.active?.disabled} />
       {state.isIdle ? <IdleWelcome state={state} composer={composer} /> : <ChatTranscript state={state} composer={composer} />}
     </section>
     <DialogShell open={state.resultDialogOpen} suspended={state.fullscreen} title={state.t('resultPanelDialogTitle')} closeLabel={state.t('closeResultPanel')}
