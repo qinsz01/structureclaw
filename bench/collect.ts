@@ -83,9 +83,9 @@ for (const name of cases) {
         ...(nativeArtifacts.length ? { nativeArtifacts } : {}) };
     });
     return {
-      caseId: name, turnId: turn.id, captureComplete: true, environmentStatus: 'ready',
-      candidateStatus: result.status === 'unsupported' ? 'unsupported' : existsSync(answer) ? 'completed' : 'candidate_failed',
-      ...(result.status === 'unsupported' ? { reason: result.reason } : {}), ...(existsSync(answer) ? { answer: describe(answer) } : {}), attempts,
+      caseId: name, turnId: turn.id, captureComplete: true, environmentStatus: result.status === 'blocked_configuration' ? 'blocked' : 'ready',
+      candidateStatus: result.status === 'blocked_configuration' ? 'service_blocked' : result.status === 'unsupported' ? 'unsupported' : existsSync(answer) ? 'completed' : 'candidate_failed',
+      ...(['unsupported', 'blocked_configuration'].includes(result.status) ? { reason: result.reason } : {}), ...(existsSync(answer) ? { answer: describe(answer) } : {}), attempts,
     };
   });
   write(`inventories/${name}.json`, {

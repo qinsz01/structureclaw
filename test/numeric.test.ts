@@ -51,3 +51,12 @@ test('agreement distinguishes report rejection from an official stage that was n
   ] });
   assert.equal(result.compared, 1); assert.equal(result.rate, 1); assert.equal(result.notEvaluated.length, 1);
 });
+
+test('global agreement separates early physical rejection from a numerical report verdict', () => {
+  const rows = ['physics', 'report', 'passed'].map(caseId => ({ caseId, turnId: 't1', referenceKind: 'analysis', passed: caseId === 'passed', reportedResponsePassed: caseId === 'passed' }));
+  const result = compareOfficial(rows, { rows: rows.map(row => ({ caseId: row.caseId, turnId: 't1', passed: row.passed,
+    result: { metrics: [{ name: row.passed ? 'physical_input_native_global_metrics_governors_and_decision' : 'complete_valid_evidence', pass: row.passed,
+      detail: row.caseId === 'physics' ? 'No physically correct executed combination:SERVICE' : 'Reported location/selection is not globally governing' }] } })) });
+  assert.equal(result.verdict.agreements, 3); assert.equal(result.compared, 2); assert.equal(result.rate, 1);
+  assert.equal(result.notEvaluated.length, 1); assert.equal(result.notEvaluated[0].caseId, 'physics');
+});

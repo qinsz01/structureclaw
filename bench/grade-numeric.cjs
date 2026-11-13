@@ -114,7 +114,9 @@ function compareOfficial(rows, official) {
     const metric = metrics.find(item => item.name === (global ? 'physical_input_native_global_metrics_governors_and_decision' : 'reported_response'));
     const error = metrics.find(item => item.name === 'complete_valid_evidence' && !item.pass)?.detail;
     // The frozen judge throws on a bad report before appending reported_response=false.
-    const reportFailure = global ? !!match?.result : typeof error === 'string' && /^(Unique reported quantities required|Reported request coverage differs|Invalid value\/unit|Reported signed value differs|Peak time differs)/.test(error);
+    const reportFailure = typeof error === 'string' && (global
+      ? /^(Explicit governing selection required|Reported location\/selection is not globally governing|Reported signed response differs|Relative scenario change differs|Incorrect constraint feasibility|Material volume differs|Not a globally optimal|Unissued design choice|Exactly three design groups required|Complete interface report required|Four unique issued interfaces|Duplicate\/missing interface identity|Interface signed value differs|Governing (member|joint) outside issued scope|Wrong end-action component|Issued end cut and face required|Unissued governing selection|Finite, dimensionally correct)/.test(error)
+      : /^(Unique reported quantities required|Reported request coverage differs|Invalid value\/unit|Reported signed value differs|Peak time differs)/.test(error));
     if (row.reportedResponsePassed === null || !metric && !reportFailure) {
       notEvaluated.push({ caseId: row.caseId, turnId: row.turnId, reason: error ?? match?.error?.message ?? (row.referenceKind === 'clarify' ? 'Clarification-only turn; reported_response is not applicable'
         : row.reportedResponsePassed === null ? row.status : 'Official report stage not reached') });
@@ -132,7 +134,8 @@ function compareOfficial(rows, official) {
 
 function main(args) {
   const index = args.indexOf('--standards');
-  const standards = index < 0 ? undefined : read(path.resolve(args.splice(index, 2)[1]));
+  const standardsFile = index < 0 ? undefined : path.resolve(args.splice(index, 2)[1]);
+  const standards = standardsFile ? read(standardsFile) : undefined;
   const [collection, edition, refsRoot, bench, output, official] = args.map(p => path.resolve(p));
   if (!output) throw Error('Usage: node bench/grade-numeric.cjs <collection> <edition> <refs-root> <bench-repo> <new-output> [official-grading.json]');
   const { evaluateDerivedQuantities } = require(path.join(bench, 'lib/requested-quantities.cjs'));
@@ -158,7 +161,13 @@ function main(args) {
         try { answer = read(path.join(dir, 'answer.json')); } catch (error) {
           if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
         }
-        const fixed = standards?.rows[`${entry.id}/${turn.id}`];
+        const descriptor = standards?.rows[`${entry.id}/${turn.id}`];
+        let fixed;
+        if (descriptor) {
+          const data = fs.readFileSync(path.join(path.dirname(standardsFile), descriptor.path));
+          if (sha(data) !== descriptor.sha256) throw Error(`Standards hash mismatch: ${entry.id}/${turn.id}`);
+          fixed = JSON.parse(data);
+        }
         if (fixed && fixed.referenceSha256 !== sha(bytes)) throw Error(`Standards reference mismatch: ${entry.id}/${turn.id}`);
         grade = evaluateReported(ref, answer, evaluateDerivedQuantities, fixed, judge);
       }

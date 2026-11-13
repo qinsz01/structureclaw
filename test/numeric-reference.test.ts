@@ -48,7 +48,8 @@ test('fixed native L3/L4 references reproduce and apply frozen governor, units, 
     };
     const bytes = await build('-a');
     if (level === 'l3') assert.equal(await build('-b'), bytes);
-    const fixed = JSON.parse(bytes).rows[key], variant = fixed.variants[level === 'l3' ? 'analysis' : ref.optimalDesigns[0]];
+    const fixed = read(path.join(dir, level + '-a', JSON.parse(bytes).rows[key].path));
+    const variant = fixed.variants[level === 'l3' ? 'analysis' : ref.optimalDesigns[0]];
     const answer = structuredClone(variant.answer);
     delete answer.jobIdsByModel; delete answer.jobIdsByScenario;
     const grade = (a: any) => evaluateReported(ref, a, undefined, fixed, judge);

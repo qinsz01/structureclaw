@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { ToolSpec } from './llm.ts';
+import { codegenRuntime } from './codegen.ts';
 import type { Session } from './session.ts';
 import { ENGINES, PY_DIR, SCRIPT_PYTHON, convert, readPath, readValue, runAnalysis, selectionsFor, validateModel, type Json, type Location, type Selection } from './engine.ts';
 import { loadTotals, supportConflicts, traceModel } from './evidence.ts';
@@ -27,7 +28,7 @@ export function toolSpecs(disabled: ReadonlySet<string>, variant: Variant = 'str
       name: { type: 'string' }, offset: { type: 'integer', description: 'Character offset for the next page' },
     }, ['name']),
     spec('read_reference', 'Read a reference note. Topics: conventions.', { topic: { type: 'string' } }, ['topic']),
-    spec('run_python', 'Run a Python script using numpy and openseespy to model and solve. The script can import sclaw only to read attachments: read_json(name), read_text(name), input_path(name). Printed output is returned.', {
+    spec('run_python', 'Run a Python script using the task engine: numpy/openseespy for OpenSees, or the configured vendor Python and official interface for PKPM/YJK. The script can import sclaw only to read attachments: read_json(name), read_text(name), input_path(name). Printed output is returned.', {
       code: { type: 'string', description: 'Python 3 source' },
       timeoutS: { type: 'integer', description: 'Default 600, at most 3600' },
     }, ['code']),
@@ -272,6 +273,8 @@ const tail = (text: string, limit: number) => text.length > limit ? `…[earlier
  * passed in the environment. Network access is not isolated.
  */
 async function runScript(code: string, timeoutS: number, session: Session): Promise<Json> {
+  const runtime = session.variant === 'codegen' ? codegenRuntime(session.scriptEngine) : { python: SCRIPT_PYTHON };
+  if (runtime.problem) throw new Error(runtime.problem);
   const scripts = path.join(session.dir, 'scripts');
   const work = path.join(session.dir, 'work');
   mkdirSync(scripts, { recursive: true });
@@ -301,12 +304,15 @@ async function runScript(code: string, timeoutS: number, session: Session): Prom
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env)
-    .filter((entry): entry is [string, string] => entry[1] !== undefined && !/KEY|TOKEN|SECRET|PASSWORD/i.test(entry[0])));
-  const opsLog = session.variant === 'codegen' ? path.join(scripts, `${name}.ops.jsonl`) : undefined;
+    .filter((entry): entry is [string, string] => entry[1] !== undefined && entry[0] !== 'SCLAW_VENDOR_DOCS' && !entry[0].startsWith('SCLAW_CODEGEN_') && !/KEY|TOKEN|SECRET|PASSWORD/i.test(entry[0])));
+  const opsLog = session.variant === 'codegen' && !runtime.docs ? path.join(scripts, `${name}.ops.jsonl`) : undefined;
   if (opsLog) writeFileSync(opsLog, '');
   const started = Date.now();
   const outcome = await new Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }>(resolve => {
-    const child = spawn(SCRIPT_PYTHON, [file], { cwd: work, windowsHide: true, env: { ...env, PYTHONPATH: opsLog ? [path.join(PY_DIR, 'codegen'), PY_DIR].join(path.delimiter) : PY_DIR,
+    // Vendor embedded Python may ignore PYTHONPATH; insert the helper/official SDK paths explicitly.
+    const args = runtime.docs ? ['-c', `import runpy,sys;sys.path[:0]=${JSON.stringify([path.dirname(file), PY_DIR, ...(runtime.pythonPath?.split(path.delimiter) ?? [])])};sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')`, file] : [file];
+    const child = spawn(runtime.python, args, { cwd: work, windowsHide: true, env: { ...env, PYTHONPATH: [opsLog ? path.join(PY_DIR, 'codegen') : '', PY_DIR, runtime.pythonPath ?? ''].filter(Boolean).join(path.delimiter),
+      ...(runtime.docs ? { SCLAW_VENDOR_DOCS: runtime.docs } : {}),
       ...(opsLog ? { SCLAW_OPS_LOG: opsLog } : {}),
       PYTHONIOENCODING: 'utf-8', SCLAW_RPC_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, SCLAW_RPC_TOKEN: token } });
     let stdout = '';

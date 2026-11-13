@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { codegenRuntime } from './codegen.ts';
 import { Session } from './session.ts';
 import { runTurn } from './agent.ts';
 import { answerJsonText } from './evidence.ts';
@@ -49,7 +50,7 @@ for (const turn of turns) {
   for (const name of names) if (name !== 'delivery.md') session.addInput(`${turn}/${name}`, path.join(dir, name));
   const delivery = existsSync(path.join(dir, 'delivery.md')) ? readFileSync(path.join(dir, 'delivery.md'), 'utf8').trim() : '';
   // Same wording the benchmark harness sent to the previous system.
-  const message = `Execute the complete issued instructions and requests in ${turn}/task.json with its attached public inputs. `
+  let message = `Execute the complete issued instructions and requests in ${turn}/task.json with its attached public inputs. `
     + `This is turn ${turn} of this same task. Read the unchanged instruction file and current attachments before acting. `
     + `Current workspace files: ${names.map(name => `${turn}/${name}`).join(', ')}.\n\n${delivery}`;
   const started = Date.now();
@@ -57,11 +58,15 @@ for (const turn of turns) {
   const written = path.join(out, 'work', 'answer.json');
   const writtenBefore = existsSync(written) ? readFileSync(written, 'utf8') : undefined;
   if (variant === 'codegen') engine = JSON.parse(readFileSync(path.join(dir, 'task.json'), 'utf8')).engine ?? engine;
-  const unsupported = variant === 'codegen' && /^(pkpm|yjk)$/i.test(engine ?? '');
-  const result = unsupported
-    ? { status: 'unsupported', reason: `codegen does not support ${engine}`, answer: '', check: { quantities: 0, fromQueries: 0, unbound: [] }, llmCalls: 0, toolCalls: 0, budgetExhausted: false }
+  const commercial = variant === 'codegen' && /^(pkpm|yjk)$/i.test(engine ?? '');
+  if (variant === 'codegen') session.scriptEngine = engine;
+  const runtime = variant === 'codegen' ? codegenRuntime(engine) : undefined;
+  if (commercial && runtime?.docs) message += `\n\nUse the task's ${engine} official Python interface. Official vendor documentation is in ${runtime.docs}; run_python can search it via SCLAW_VENDOR_DOCS. Follow the vendor's setup instructions. Run scripts with the configured vendor Python.`;
+  const blocked = runtime?.problem;
+  const result = blocked
+    ? { status: 'blocked_configuration', reason: blocked, answer: '', check: { quantities: 0, fromQueries: 0, unbound: [] }, llmCalls: 0, toolCalls: 0, budgetExhausted: false }
     : await runTurn(session, llm, message, maxCalls);
-  if (unsupported) session.ledger.add('unsupported', { turn, engine, variant });
+  if (blocked) session.ledger.add('blocked_configuration', { turn, engine, variant, reason: blocked });
   const turnDir = path.join(out, 'turns', turn);
   mkdirSync(turnDir, { recursive: true });
   writeFileSync(path.join(turnDir, 'answer.txt'), result.answer);
@@ -71,7 +76,7 @@ for (const turn of turns) {
   let answerSource = json === undefined ? undefined : 'final message';
   // Compared by content: file times on a network share are not reliable against this clock.
   const text = existsSync(written) ? readFileSync(written, 'utf8') : undefined;
-  if (!unsupported && !disabled.has('scripting') && json === undefined && text !== undefined && text !== writtenBefore) {
+  if (!blocked && !disabled.has('scripting') && json === undefined && text !== undefined && text !== writtenBefore) {
     if (answerJsonText(text) === text.trim()) [json, answerSource] = [text.trim(), 'work/answer.json'];
   }
   if (json !== undefined) writeFileSync(path.join(turnDir, 'answer.json'), json);
@@ -79,6 +84,6 @@ for (const turn of turns) {
   const runIds = [...session.runs.keys()].filter(id => !runsBefore.has(id));
   writeFileSync(path.join(turnDir, 'result.json'), JSON.stringify({ ...result, answer: undefined, answerSource, runIds, seconds: (Date.now() - started) / 1000 }, null, 2));
   console.log(`${turn}: ${result.llmCalls} LLM calls, ${result.toolCalls} tool calls, ${Math.round((Date.now() - started) / 1000)} s, `
-    + (unsupported ? `unsupported (${engine})` : `${result.check.quantities} quantities (${result.check.fromQueries} from queries, ${result.check.unbound.length} unbound)`));
+    + (blocked ? `blocked_configuration (${blocked})` : `${result.check.quantities} quantities (${result.check.fromQueries} from queries, ${result.check.unbound.length} unbound)`));
 }
 console.log(`Session: ${out}`);

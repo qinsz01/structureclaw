@@ -140,7 +140,7 @@ test('fake provider solves a real OpenSees cantilever, CLI records codegen and n
   console.log(run.output.trim()); console.log(readFileSync(path.join(session, 'scripts/001.out.txt'), 'utf8').trim()); console.log(grading.output.trim());
 });
 
-test('PKPM/YJK codegen turns are unsupported without LLM calls and collector preserves variant/status', async t => {
+test('unconfigured PKPM/YJK codegen turns are blocked without LLM calls and collector preserves variant/status', async t => {
   const dir = mkdtempSync(path.join(tmpdir(), 'sclaw-codegen-unsupported-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const config = path.join(dir, 'fake-config.json'); writeFileSync(config, JSON.stringify({ baseUrl: 'http://127.0.0.1:1', model: 'fake', apiKey: 'fake' }));
   const cases = ['PKPM', 'YJK'].map(engine => ({ id: engine, family: 'STD', turns: [{ id: 't1' }] }));
@@ -149,10 +149,10 @@ test('PKPM/YJK codegen turns are unsupported without LLM calls and collector pre
     const publicDir = path.join(dir, 'edition/cases', entry.id, 'public/t1'); mkdirSync(publicDir, { recursive: true });
     writeFileSync(path.join(publicDir, 'task.json'), JSON.stringify({ engine: entry.id }));
     const session = path.join(dir, 'collection/cases', entry.id, 'session');
-    const result = await command(['src/cli.ts', path.resolve(publicDir, '../..'), '--out', session, '--variant', 'codegen'], { ...process.env, SCLAW_LLM_CONFIG: config });
-    assert.equal(result.code, 0, result.output); assert.match(result.output, /unsupported/);
+    const result = await command(['src/cli.ts', path.resolve(publicDir, '../..'), '--out', session, '--variant', 'codegen'], { ...process.env, SCLAW_LLM_CONFIG: config, SCLAW_VENDOR_DOCS: '', SCLAW_CODEGEN_PKPM_PYTHON: '', SCLAW_CODEGEN_YJK_PYTHON: '' });
+    assert.equal(result.code, 0, result.output); assert.match(result.output, /blocked_configuration/);
     const turn = JSON.parse(readFileSync(path.join(session, 'turns/t1/result.json'), 'utf8'));
-    assert.equal(turn.status, 'unsupported'); assert.equal(turn.llmCalls, 0); assert.deepEqual(turn.runIds, []);
+    assert.equal(turn.status, 'blocked_configuration'); assert.equal(turn.llmCalls, 0); assert.deepEqual(turn.runIds, []);
     // Synthetic collection fixture: independent of whether the developer is testing uncommitted edits.
     const settingsFile = path.join(session, 'settings.json'), settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
     writeFileSync(settingsFile, JSON.stringify({ ...settings, sutDirty: false }));
@@ -166,10 +166,10 @@ test('PKPM/YJK codegen turns are unsupported without LLM calls and collector pre
   const collected = await command(['bench/collect.ts', path.join(dir, 'collection'), '--edition', path.join(dir, 'edition')]);
   assert.equal(collected.code, 0, collected.output);
   assert.equal(JSON.parse(readFileSync(path.join(dir, 'collection/execution-spec.json'), 'utf8')).variant, 'codegen');
-  assert.equal(JSON.parse(readFileSync(path.join(dir, 'collection/inventories/PKPM.json'), 'utf8')).turns[0].candidateStatus, 'unsupported');
+  assert.equal(JSON.parse(readFileSync(path.join(dir, 'collection/inventories/PKPM.json'), 'utf8')).turns[0].candidateStatus, 'service_blocked');
   const grade = await command(['bench/grade-numeric.cjs', path.join(dir, 'collection'), path.join(dir, 'edition'), path.join(dir, 'edition'), BENCH, path.join(dir, 'numeric')]);
   assert.equal(grade.code, 0, grade.output); const summary = JSON.parse(grade.output);
-  assert.deepEqual(summary.outcomes, { unsupported: 2 }); assert.equal(summary.supportedTurns, 0);
+  assert.deepEqual(summary.outcomes, { blocked_configuration: 2 }); assert.equal(summary.supportedTurns, 0);
 });
 
 test('collector rejects mixed codegen/structureclaw execution specifications', async t => {

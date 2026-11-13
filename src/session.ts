@@ -29,6 +29,7 @@ export class Session {
   runs = new Map<string, RunRecord>();
   queries: QueryRecord[] = [];
   messages: Message[];
+  scriptEngine?: string;
 
   constructor(readonly dir: string, systemPrompt: string, readonly disabled = new Set<string>(), readonly variant: Variant = 'structureclaw') {
     if (variant === 'codegen' && disabled.size) throw new Error('codegen cannot be combined with --disable');
@@ -43,7 +44,7 @@ export class Session {
     const { files, sources, records, assumptions, versions, current, runs, queries, messages } = this;
     const file = path.join(this.dir, 'session.json');
     writeFileSync(`${file}.tmp`, JSON.stringify({ files: [...files], sources, records, assumptions,
-      versions, current, runs: [...runs], queries, messages, disabled: [...this.disabled].sort(), variant: this.variant }));
+      versions, current, runs: [...runs], queries, messages, disabled: [...this.disabled].sort(), variant: this.variant, scriptEngine: this.scriptEngine }));
     renameSync(`${file}.tmp`, file);
   }
 

@@ -1,7 +1,6 @@
 // Derived truth for L3/L4 only. Uses the same engine and frozen capture wrapper as bench/run.sh.
 // Usage: tsx bench/build-numeric-reference.ts <edition> <refs-root> <bench-repo> <new-output>
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -66,12 +65,14 @@ for (const entry of JSON.parse(manifestBytes.toString()).cases) for (const turn 
     judge.observe(chosen, answer, jobs);
     variants[truth?.id ?? 'analysis'] = { answer, jobs, groups };
   }
-  rows[key] = { referenceSha256: descriptor.sha256, variants };
+  const filename = `${entry.id}-${turn.id}.json`;
+  const fixedBytes = JSON.stringify(stable({ referenceSha256: descriptor.sha256, variants }), null, 2) + '\n';
+  writeFileSync(path.join(output, filename), fixedBytes, { flag: 'wx' });
+  rows[key] = { referenceSha256: descriptor.sha256, path: filename, sha256: sha(fixedBytes) };
   console.log(`${key}: ${designs.length} native reference variant(s)`);
 }
-const files = ['engine/python/agent-skills/analysis/runtime/worker.py', 'src/engine.ts'];
+const files = ['engine/python/agent-skills/analysis/runtime/worker.py', 'src/engine.ts', 'bench/build-numeric-reference.ts'];
 const standards = stable({ schema: 'sclaw-numeric-reference/v1', editionManifestSha256: sha(manifestBytes),
-  sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
   sources: Object.fromEntries([...files.map(file => [file, sha(readFileSync(path.join(root, file)))]),
     ['evaluate-v33.cjs', sha(readFileSync(judgeFile))], ['capture_structureclaw_worker_v32.py', sha(readFileSync(wrapper))]]), rows });
 const bytes = JSON.stringify(standards, null, 2) + '\n';
