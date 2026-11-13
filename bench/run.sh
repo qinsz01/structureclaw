@@ -25,5 +25,7 @@ fi
 
 [ -e "$OUT/cases/$NAME" ] && { echo "already collected: $OUT/cases/$NAME" >&2; exit 1; }
 mkdir -p "$OUT/cases/$NAME"
+ARGS=(--variant "${SCLAW_VARIANT:-structureclaw}")
+[ -z "${SCLAW_DISABLE:-}" ] || ARGS+=(--disable "$SCLAW_DISABLE")
 SCLAW_PYTHON="$LAUNCHER" SCLAW_BENCH_CAPTURE_ROOT="$OUT/cases/$NAME/captures" \
-  "$ROOT/node_modules/.bin/tsx" "$ROOT/src/cli.ts" "$CASE" --out "$OUT/cases/$NAME/session" --disable "${SCLAW_DISABLE:-}"
+  "$ROOT/node_modules/.bin/tsx" "$ROOT/src/cli.ts" "$CASE" --out "$OUT/cases/$NAME/session" "${ARGS[@]}"

@@ -10,7 +10,7 @@ import type { Session } from './session.ts';
 import { ENGINES, PY_DIR, SCRIPT_PYTHON, convert, readPath, readValue, runAnalysis, selectionsFor, validateModel, type Json, type Location, type Selection } from './engine.ts';
 import { loadTotals, supportConflicts, traceModel } from './evidence.ts';
 import { modelHash } from '../engine/ts/model-record.ts';
-import { readReference, referenceTopics } from './ablation.ts';
+import { readReference, referenceTopics, type Variant } from './ablation.ts';
 
 const PAGE = 12_000;
 const MAX_OUTPUT = 16_000;
@@ -21,7 +21,17 @@ export interface ToolOutput { text: string; images?: string[] }
 type Handler = (args: Json, session: Session) => Promise<Json | ToolOutput>;
 
 /** The tools a session offers; a disabled feature takes its tool and the sentences about it. */
-export function toolSpecs(disabled: ReadonlySet<string>): ToolSpec[] {
+export function toolSpecs(disabled: ReadonlySet<string>, variant: Variant = 'structureclaw'): ToolSpec[] {
+  if (variant === 'codegen') return [
+    spec('read_input', 'Read an attached file by name (JSON and text are paged; images are shown to you).', {
+      name: { type: 'string' }, offset: { type: 'integer', description: 'Character offset for the next page' },
+    }, ['name']),
+    spec('read_reference', 'Read a reference note. Topics: conventions.', { topic: { type: 'string' } }, ['topic']),
+    spec('run_python', 'Run a Python script using numpy and openseespy to model and solve. The script can import sclaw only to read attachments: read_json(name), read_text(name), input_path(name). Printed output is returned.', {
+      code: { type: 'string', description: 'Python 3 source' },
+      timeoutS: { type: 'integer', description: 'Default 600, at most 3600' },
+    }, ['code']),
+  ];
   const on = (feature: string) => !disabled.has(feature);
   return [
     spec('read_input', `Read an attached file by name (JSON and text are paged; images are shown to you). Use name "model" for the current model${on('versions') ? ', or "model:v3" for a saved version' : ''}.`, {
@@ -80,6 +90,7 @@ function spec(name: string, description: string, properties: Json, required: str
 const handlers: Record<string, Handler> = {
   async read_input({ name, offset = 0 }, session) {
     if (name === 'model' || String(name).startsWith('model:v')) {
+      if (session.variant === 'codegen') throw new Error('Model reads are unavailable in codegen');
       if (name !== 'model' && session.disabled.has('versions')) throw new Error('Historical models are disabled');
       const version = name === 'model' ? session.model() : session.versions.find(item => `model:v${item.version}` === name);
       if (!version) throw new Error('No such model version yet');
@@ -98,7 +109,7 @@ const handlers: Record<string, Handler> = {
   },
 
   async read_reference({ topic }, session) {
-    return { text: readReference(String(topic), session.disabled) };
+    return { text: readReference(String(topic), session.disabled, session.variant) };
   },
 
   async write_model({ model, patch, assumptions, note }, session) {
@@ -278,6 +289,7 @@ async function runScript(code: string, timeoutS: number, session: Session): Prom
     try {
       if (request.headers['x-sclaw-token'] !== token) throw new Error('Bad token');
       const { tool, args } = JSON.parse(body);
+      if (session.variant === 'codegen' && tool !== 'locate_input') throw new Error(`Tool ${tool} is unavailable in codegen scripts`);
       const handler = scriptHandlers[tool] ?? (tool === 'run_python' ? undefined : handlers[tool]);
       if (!handler) throw new Error(`Unknown tool ${tool}`);
       reply = { result: await handler(args ?? {}, session) };
@@ -314,6 +326,9 @@ async function runScript(code: string, timeoutS: number, session: Session): Prom
 }
 
 export async function runTool(name: string, rawArgs: string, session: Session): Promise<ToolOutput> {
+  if (session.variant === 'codegen' && !['read_input', 'read_reference', 'run_python'].includes(name)) {
+    return { text: JSON.stringify({ error: `Tool ${name} is unavailable in codegen` }) };
+  }
   const handler = handlers[name];
   if (!handler) return { text: JSON.stringify({ error: `Unknown tool ${name}` }) };
   let args: Json;

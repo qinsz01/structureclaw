@@ -45,6 +45,7 @@ test('CLI records actual sorted disabled names and hashes for all-on and all-off
     const result = await command(['src/cli.ts', caseDir, '--out', out, '--disable', [...disabled].join(',')], { ...process.env, SCLAW_LLM_CONFIG: config });
     assert.equal(result.code, 0, result.output);
     const settings = JSON.parse(readFileSync(path.join(out, 'settings.json'), 'utf8'));
+    assert.equal(settings.variant, 'structureclaw');
     assert.deepEqual(settings.disabled, [...disabled].sort());
     assert.equal(settings.promptSha256, sha(renderPrompt(readFileSync(path.join(ROOT, 'src/prompt.md'), 'utf8'), disabled)));
     assert.equal(settings.skillsSha256, sha(referenceTopics(disabled).sort().map(topic => readReference(topic, disabled)).join('\n')));

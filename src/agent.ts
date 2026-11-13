@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { complete, type ContentPart, type LlmConfig } from './llm.ts';
 import { toolSpecs, runTool } from './tools.ts';
-import { checkAnswer, type AnswerCheck } from './evidence.ts';
+import { checkAnswer, parseAnswerJson, type AnswerCheck } from './evidence.ts';
 import type { Session } from './session.ts';
 
 export interface TurnResult { answer: string; check: AnswerCheck; llmCalls: number; toolCalls: number; budgetExhausted: boolean }
@@ -21,7 +21,7 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
   let retrying = false;
   while (llmCalls < maxCalls) {
     onEvent?.({ type: 'model_start', call: llmCalls + 1 });
-    const reply = await complete(llm, session.messages, toolSpecs(session.disabled), session.log, retrying ? llm.retryBody : undefined);
+    const reply = await complete(llm, session.messages, toolSpecs(session.disabled, session.variant), session.log, retrying ? llm.retryBody : undefined);
     retrying = false;
     llmCalls++;
     reply.toolCalls.forEach((call, index) => { call.id ||= `call_${llmCalls}_${index}`; });
@@ -40,7 +40,7 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
           : 'Your reply was empty. Continue the task.' });
         continue;
       }
-      const check = session.disabled.has('evidence') ? undefined : checkAnswer(reply.content, session.queries, [...session.runs.keys()], session.sources);
+      const check = session.variant === 'codegen' || session.disabled.has('evidence') ? undefined : checkAnswer(reply.content, session.queries, [...session.runs.keys()], session.sources);
       if (check && (check.unbound.length || check.relabelled.length || check.unknownRunIds.length || check.unusedRunIds.length) && !evidenceRetry) {
         evidenceRetry = true;
         session.messages.push({ role: 'user', content: 'Evidence check before your answer is accepted. '
@@ -79,7 +79,10 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
 }
 
 function finish(session: Session, answer: string, llmCalls: number, toolCalls: number, budgetExhausted: boolean): TurnResult {
-  const check = checkAnswer(answer, session.queries, [...session.runs.keys()], session.sources);
+  const reported = session.variant === 'codegen' ? parseAnswerJson(answer) : undefined;
+  const check: AnswerCheck = session.variant === 'codegen'
+    ? { ...checkAnswer('', [], [], []), format: reported ? 'json' : 'text', quantities: Array.isArray(reported?.quantities) ? reported.quantities.length : 0 }
+    : checkAnswer(answer, session.queries, [...session.runs.keys()], session.sources);
   session.ledger.add('answer', { sha256: createHash('sha256').update(answer).digest('hex'), chars: answer.length, check, llmCalls, toolCalls, budgetExhausted });
   session.saveTranscript();
   return { answer, check, llmCalls, toolCalls, budgetExhausted };

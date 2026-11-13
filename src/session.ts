@@ -7,7 +7,7 @@ import path from 'node:path';
 import { CallLog, type Message } from './llm.ts';
 import { Ledger, numbersInJson, numbersInText, recordsInJson, recordsInText, type Assumption, type InputRecord, type QueryRecord, type SourceNumber } from './evidence.ts';
 import type { Json } from './engine.ts';
-import { parseDisabled, renderPrompt } from './ablation.ts';
+import { parseDisabled, renderPrompt, type Variant } from './ablation.ts';
 
 export interface InputFile { name: string; path: string; sha256: string; bytes: number; kind: 'json' | 'text' | 'image' | 'binary' }
 export interface ModelVersion { version: number; model: Json; hash: string; valid: boolean; errors: string[]; note?: string }
@@ -30,7 +30,8 @@ export class Session {
   queries: QueryRecord[] = [];
   messages: Message[];
 
-  constructor(readonly dir: string, systemPrompt: string, readonly disabled = new Set<string>()) {
+  constructor(readonly dir: string, systemPrompt: string, readonly disabled = new Set<string>(), readonly variant: Variant = 'structureclaw') {
+    if (variant === 'codegen' && disabled.size) throw new Error('codegen cannot be combined with --disable');
     for (const sub of ['inputs', 'models', 'runs']) mkdirSync(path.join(dir, sub), { recursive: true });
     this.ledger = new Ledger(path.join(dir, 'ledger.jsonl'));
     this.log = new CallLog(path.join(dir, 'llm-calls.jsonl'));
@@ -42,7 +43,7 @@ export class Session {
     const { files, sources, records, assumptions, versions, current, runs, queries, messages } = this;
     const file = path.join(this.dir, 'session.json');
     writeFileSync(`${file}.tmp`, JSON.stringify({ files: [...files], sources, records, assumptions,
-      versions, current, runs: [...runs], queries, messages, disabled: [...this.disabled].sort() }));
+      versions, current, runs: [...runs], queries, messages, disabled: [...this.disabled].sort(), variant: this.variant }));
     renameSync(`${file}.tmp`, file);
   }
 

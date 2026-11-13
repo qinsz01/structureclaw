@@ -42,5 +42,6 @@ if ($YjkRoot) {
 }
 $disableArgs = @()
 if ($env:SCLAW_DISABLE) { $disableArgs = @('--disable', $env:SCLAW_DISABLE) }
-& node (Join-Path $Root 'node_modules\tsx\dist\cli.mjs') (Join-Path $Root 'src\cli.ts') $Case --out (Join-Path $caseOut 'session') @disableArgs
+$variant = if ($env:SCLAW_VARIANT) { $env:SCLAW_VARIANT } else { 'structureclaw' }
+& node (Join-Path $Root 'node_modules\tsx\dist\cli.mjs') (Join-Path $Root 'src\cli.ts') $Case --out (Join-Path $caseOut 'session') --variant $variant @disableArgs
 exit $LASTEXITCODE

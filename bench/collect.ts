@@ -32,8 +32,8 @@ function write(relative: string, value: unknown) {
 }
 
 const cases = readdirSync(path.join(collection, 'cases')).sort();
-const settings = cases.map(name => json(path.join(collection, 'cases', name, 'session', 'settings.json')));
-const fields = ['sutCommit', 'sutDirty', 'model', 'endpointHost', 'maxTokens', 'extraBody', 'maxCallsPerTurn', 'promptSha256', 'skillsSha256', 'disabled'];
+const settings = cases.map(name => ({ variant: 'structureclaw', ...json(path.join(collection, 'cases', name, 'session', 'settings.json')) }));
+const fields = ['sutCommit', 'sutDirty', 'model', 'endpointHost', 'maxTokens', 'extraBody', 'maxCallsPerTurn', 'promptSha256', 'skillsSha256', 'disabled', 'variant'];
 const spec = Object.fromEntries(fields.map(field => [field, settings[0][field]]));
 for (const [index, item] of settings.entries()) {
   for (const field of fields) {
@@ -68,7 +68,8 @@ for (const name of cases) {
   const turns = entry.turns.filter((turn: { id: string }) => existsSync(path.join(caseDir, 'session/turns', turn.id, 'result.json'))).map((turn: { id: string }) => {
     const turnDir = path.join(caseDir, 'session/turns', turn.id);
     const answer = path.join(turnDir, 'answer.json');
-    const attempts = json(path.join(turnDir, 'result.json')).runIds.map((runId: string) => {
+    const result = json(path.join(turnDir, 'result.json'));
+    const attempts = result.runIds.map((runId: string) => {
       const archive = path.join(caseDir, 'session/runs', runId, 'run.json.gz');
       const record = JSON.parse(gunzipSync(readFileSync(archive)).toString('utf8'));
       const captureDir = path.join(caseDir, 'captures', runId);
@@ -83,7 +84,8 @@ for (const name of cases) {
     });
     return {
       caseId: name, turnId: turn.id, captureComplete: true, environmentStatus: 'ready',
-      candidateStatus: existsSync(answer) ? 'completed' : 'candidate_failed', ...(existsSync(answer) ? { answer: describe(answer) } : {}), attempts,
+      candidateStatus: result.status === 'unsupported' ? 'unsupported' : existsSync(answer) ? 'completed' : 'candidate_failed',
+      ...(result.status === 'unsupported' ? { reason: result.reason } : {}), ...(existsSync(answer) ? { answer: describe(answer) } : {}), attempts,
     };
   });
   write(`inventories/${name}.json`, {
