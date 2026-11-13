@@ -259,6 +259,25 @@ describe('visualization-adapter', () => {
     expect(snapshot?.loads[0]?.vector).toEqual({ x: -5, y: 0, z: 0 })
   })
 
+  it('renders a stored 3d model that omits the plane', () => {
+    const { plane: _plane, ...stored } = coordinateSystem('3d')
+    const snapshot = buildVisualizationSnapshot({
+      title: 'Stored 3D Model',
+      mode: 'model-only',
+      model: {
+        schema_version: '2.0.0',
+        coordinate_system: stored,
+        nodes: [
+          { id: '1', x: 0, y: 0, z: 0 },
+          { id: '2', x: 0, y: 4, z: 3 },
+        ],
+        elements: [{ id: 'E1', type: 'beam', nodes: ['1', '2'] }],
+      },
+    })
+
+    expect(snapshot?.dimension).toBe(3)
+  })
+
   it('rejects canonical 2d geometry outside the global xz plane', () => {
     const snapshot = buildVisualizationSnapshot({
       title: 'Invalid 2D Model',
@@ -496,26 +515,6 @@ describe('visualization-adapter', () => {
         nodes: [
           { id: '1', x: 0, y: 0, z: 0 },
           { id: '2', x: 5, y: 0, z: 0 },
-        ],
-        elements: [{ id: 'E1', type: 'beam', nodes: ['1', '2'] }],
-      },
-    })
-
-    expect(snapshot).toBeNull()
-  })
-
-  it('rejects a partial 3d coordinate contract with an omitted plane', () => {
-    const incomplete = coordinateSystem('3d') as Record<string, unknown>
-    delete incomplete.plane
-    const snapshot = buildVisualizationSnapshot({
-      title: 'Incomplete 3D Contract',
-      mode: 'model-only',
-      model: {
-        schema_version: '2.0.0',
-        coordinate_system: incomplete,
-        nodes: [
-          { id: '1', x: 0, y: 0, z: 0 },
-          { id: '2', x: 1, y: 1, z: 1 },
         ],
         elements: [{ id: 'E1', type: 'beam', nodes: ['1', '2'] }],
       },

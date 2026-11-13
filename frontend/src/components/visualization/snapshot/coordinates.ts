@@ -24,7 +24,8 @@ export function deriveCoordinateSemantics(model: Record<string, unknown> | null)
     if (dimension === 2 && coordinateSystem.plane !== 'xz') {
       throw new Error("Canonical 2-D visualization requires the global X-Z plane")
     }
-    if (dimension === 3 && coordinateSystem.plane !== null) {
+    // The engine omits a 3-D model's null plane when it stores the model.
+    if (dimension === 3 && coordinateSystem.plane != null) {
       throw new Error("Canonical 3-D visualization cannot declare a 2-D plane")
     }
     const dofOrder = coordinateSystem.dof_order
