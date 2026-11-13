@@ -88,7 +88,9 @@ async function doctor(r) {
   }
   run('uv', ['--version'], r);
   if (!existsSync(r.python)) run('uv', ['venv', '--python', '3.12', path.join(r.dir, '.venv')], r);
-  run('uv', ['pip', 'install', '--python', r.python, '-r', path.join(ROOT, 'engine/python/agent-skills/analysis/runtime/requirements.txt')], r);
+  // The engine pins openseespy and its Linux runtime; this pins the Windows runtime to the same OpenSees.
+  run('uv', ['pip', 'install', '--python', r.python, '-r', path.join(ROOT, 'engine/python/agent-skills/analysis/runtime/requirements.txt'),
+    'openseespywin==3.7.1.2; sys_platform == "win32"'], r);
   run(r.python, ['-c', 'import sys, openseespy.opensees as ops; print("Python " + sys.version.split()[0] + "; OpenSees " + ops.version())'], r);
   await configure(r);
   if (spawnSync('pdftotext', ['-v'], { env: r.env, windowsHide: true }).status !== 0) console.log('提示：未找到 pdftotext；PDF 文本提取需要安装 Poppler。');
