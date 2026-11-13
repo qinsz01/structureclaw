@@ -91,6 +91,25 @@ export function deriveMemberUtilizationMap(
   return normalized
 }
 
+/** Vibration modes of a modal analysis; a mode that cannot be read hides the mode view only. */
+function deriveModalModes(modes: unknown[], nodeIds: Set<string>, dimension: 2 | 3): BucklingMode[] | null {
+  const normalized: BucklingMode[] = []
+  for (const entry of modes) {
+    const record = asRecord(entry)
+    const period = asNumber(record?.period)
+    const rawModeShape = asRecord(record?.modeShape)
+    if (period === null || !rawModeShape || record?.modeShapeFrame !== 'global') return null
+    const modeShape: Record<string, [number, number, number]> = {}
+    for (const [nodeId, rawVector] of Object.entries(rawModeShape)) {
+      const vector = parseVector3(rawVector)
+      if (!nodeIds.has(nodeId) || !vector || (dimension === 2 && Math.abs(vector.y) > COORDINATE_TOLERANCE)) return null
+      modeShape[nodeId] = [vector.x, vector.y, vector.z]
+    }
+    normalized.push({ period, modeShape })
+  }
+  return normalized.length > 0 ? normalized : null
+}
+
 export function deriveBucklingModes(
   data: Record<string, unknown> | null,
   nodeIds: Set<string>,
@@ -98,6 +117,7 @@ export function deriveBucklingModes(
   providedModes?: BucklingMode[] | null,
 ) {
   const buckling = asRecord(data?.buckling)
+  if (!buckling && !providedModes?.length && Array.isArray(data?.modes)) return deriveModalModes(data.modes, nodeIds, dimension)
   const modes = Array.isArray(providedModes) && providedModes.length > 0
     ? providedModes
     : Array.isArray(buckling?.modes) ? buckling.modes : []

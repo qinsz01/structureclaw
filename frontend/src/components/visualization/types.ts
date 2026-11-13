@@ -5,8 +5,10 @@ export type VisualizationViewMode = VisualizationBaseViewMode | VisualizationExt
 export type VisualizationExtensionId = 'builtin.utilization' | 'builtin.buckling' | `builtin.${string}` | `skillhub.${string}`
 
 export type BucklingMode = {
-  /** Buckling load factor (λ) */
-  lambda: number
+  /** Buckling load factor (λ); a vibration mode has a period instead */
+  lambda?: number
+  /** Vibration period in s from a modal analysis */
+  period?: number
   /** Node id → [dx, dy, dz] normalized mode shape displacement */
   modeShape: Record<string, [number, number, number]>
 }

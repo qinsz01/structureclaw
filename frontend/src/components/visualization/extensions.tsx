@@ -59,6 +59,13 @@ export function getBucklingModes(snapshot: VisualizationSnapshot | null, activeC
   return snapshot?.bucklingModes || []
 }
 
+/** A buckling mode is named by its load factor, a vibration mode by its period. */
+function modeValue(mode: BucklingMode, index: number) {
+  return mode.period === undefined
+    ? { label: `λ${index + 1}`, value: mode.lambda!, unit: '' }
+    : { label: `T${index + 1}`, value: mode.period, unit: 's' }
+}
+
 /**
  * Shared buckling mode selector panel.
  * Pass interactive=true (with onSelect) for a clickable version, or omit for read-only display.
@@ -85,7 +92,8 @@ export function BucklingModePanel({
               ? 'border-primary bg-primary/15 text-foreground'
               : 'border-border/70 bg-background/70 text-muted-foreground'
           }`
-          const label = `λ${index + 1} = ${mode.lambda.toFixed(3)}`
+          const { label: name, value, unit } = modeValue(mode, index)
+          const label = `${name} = ${value.toFixed(3)}${unit && ` ${unit}`}`
           if (onSelect) {
             return (
               <button
@@ -134,13 +142,9 @@ const visualizationExtensionRegistry: VisualizationExtensionDefinition[] = [
       if (!modes.length) {
         return null
       }
-      const mode = modes[bucklingModeIndex] ?? modes[0]
-      return {
-        maxValue: mode.lambda,
-        colorMode: 'buckling',
-        label: `λ${bucklingModeIndex + 1}`,
-        unit: '',
-      }
+      const index = modes[bucklingModeIndex] ? bucklingModeIndex : 0
+      const { label, value, unit } = modeValue(modes[index], index)
+      return { maxValue: value, colorMode: 'buckling', label, unit }
     },
   },
 ]

@@ -275,7 +275,7 @@ export function isCanonicalVisualizationSnapshot(snapshot: VisualizationSnapshot
   if (snapshot.cases.length > 0 && !caseIds.has(snapshot.defaultCaseId)) return false
 
   return [...(snapshot.bucklingModes || []), ...snapshot.cases.flatMap(item => item.bucklingModes || [])].every((mode) => (
-    Number.isFinite(mode.lambda)
+    Number.isFinite(mode.period ?? mode.lambda)
     && Object.entries(mode.modeShape).every(([nodeId, vector]) => (
       nodePositions.has(nodeId)
       && Array.isArray(vector)

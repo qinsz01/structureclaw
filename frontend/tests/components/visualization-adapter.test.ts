@@ -776,6 +776,28 @@ describe('visualization-adapter', () => {
     })).toBeNull()
   })
 
+  it('shows modal vibration modes by period and ignores unreadable ones', () => {
+    const model = {
+      schema_version: '2.0.0',
+      coordinate_system: coordinateSystem('3d'),
+      nodes: [
+        { id: '1', x: 0, y: 0, z: 0 },
+        { id: '2', x: 0, y: 0, z: 3 },
+      ],
+      elements: [{ id: 'E1', type: 'column', nodes: ['1', '2'] }],
+    }
+    const modal = (modeShape: Record<string, number[]>) => buildVisualizationSnapshot({
+      title: 'Modal', model, mode: 'analysis-result',
+      analysis: { data: { meta: resultMeta('3d'), modes: [{ period: 0.34, modeShape, modeShapeFrame: 'global' }] } },
+    })
+
+    const snapshot = modal({ '1': [0, 0, 0], '2': [0, 1, 0] })
+    expect(snapshot?.availableViews).toContain('buckling')
+    expect(snapshot?.bucklingModes).toEqual([{ period: 0.34, modeShape: { '1': [0, 0, 0], '2': [0, 1, 0] } }])
+    const unreadable = modal({ missing: [0, 1, 0] })
+    expect(unreadable?.availableViews).not.toContain('buckling')
+  })
+
   it('returns null when required model geometry is missing', () => {
     expect(
       buildVisualizationSnapshot({
