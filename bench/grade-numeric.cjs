@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { traceTurn, summarizeTrace } = require('./trace-numeric.cjs');
 
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 // Same dimensions and scale factors as pilot30/evaluate.cjs; volume adds the v3 project units.
@@ -151,10 +152,9 @@ function main(args) {
       if (sha(bytes) !== refEntry.sha256) throw Error(`Reference hash mismatch: ${entry.id}/${turn.id}`);
       const ref = JSON.parse(bytes), dir = path.join(collection, 'cases', entry.id, 'session/turns', turn.id);
       const resultFile = path.join(dir, 'result.json'), result = fs.existsSync(resultFile) ? read(resultFile) : {};
-      let grade;
+      let grade, answer;
       if (['unsupported', 'blocked_configuration'].includes(result.status)) grade = { status: result.status, passed: false, reportedResponsePassed: null, comparisons: [], failures: [result.reason] };
       else {
-        let answer;
         try { answer = read(path.join(dir, 'answer.json')); } catch (error) {
           if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
         }
@@ -162,7 +162,11 @@ function main(args) {
         if (fixed && fixed.referenceSha256 !== sha(bytes)) throw Error(`Standards reference mismatch: ${entry.id}/${turn.id}`);
         grade = evaluateReported(ref, answer, evaluateDerivedQuantities, fixed, judge);
       }
-      rows.push({ caseId: entry.id, turnId: turn.id, family: entry.family, engine: ref.engine, referenceKind: ref.kind, ...grade });
+      const session = path.join(collection, 'cases', entry.id, 'session');
+      const traceability = traceTurn(session, turn.id, answer, ref.engine);
+      const settingsFile = path.join(session, 'settings.json');
+      const variant = fs.existsSync(settingsFile) ? read(settingsFile).variant ?? 'structureclaw' : 'structureclaw';
+      rows.push({ variant, traceability, caseId: entry.id, turnId: turn.id, family: entry.family, engine: ref.engine, referenceKind: ref.kind, ...grade });
     }
   }
   const outcomes = {}, byFamily = {};
@@ -173,8 +177,8 @@ function main(args) {
     if (row.passed) byFamily[row.family].passed++;
   }
   const supported = rows.filter(row => !['unsupported', 'blocked_configuration', 'ungradable_reference'].includes(row.status));
-  const summary = { scorer: 'reported-numeric-v1', turns: rows.length, passedTurns: rows.filter(row => row.passed).length,
-    supportedTurns: supported.length, supportedPassedTurns: supported.filter(row => row.passed).length, outcomes, byFamily,
+  const summary = { scorer: 'reported-numeric-v2', turns: rows.length, passedTurns: rows.filter(row => row.passed).length,
+    traceability: summarizeTrace(rows), supportedTurns: supported.length, supportedPassedTurns: supported.filter(row => row.passed).length, outcomes, byFamily,
     commonSupport: { engines: ['OpenSees'], turns: supported.filter(row => row.engine?.toLowerCase() === 'opensees').length,
       passedTurns: supported.filter(row => row.engine?.toLowerCase() === 'opensees' && row.passed).length } };
   const agreement = official ? compareOfficial(rows, read(official)) : undefined;

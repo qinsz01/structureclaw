@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { Session } from '../src/session.ts';
+import { runTool } from '../src/tools.ts';
 import { cantilever } from './fixtures.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -111,11 +113,30 @@ test('fake provider solves a real OpenSees cantilever, CLI records codegen and n
   writeFileSync(path.join(edition, 'manifest.json'), JSON.stringify({ cases: [{ id: 'V3-STD-899', family: 'STD', turns: [{ id: 't1' }] }] }));
   const grading = await command(['bench/grade-numeric.cjs', collection, edition, edition, BENCH, path.join(dir, 'numeric-pass')]);
   assert.equal(grading.code, 0, grading.output); assert.equal(JSON.parse(grading.output).passedTurns, 1);
+  assert.equal(JSON.parse(grading.output).traceability.codegen.rate, 1);
+  const ops = readFileSync(path.join(session, 'scripts/001.ops.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.ok(ops.some(row => row.command === 'nodeDisp'));
+  console.log('OpenSees capture:', JSON.stringify(ops.filter(row => ['nodeDisp', 'nodeReaction'].includes(row.command))));
   // A changed report must fail, even with the successful script still on disk.
   const original = readFileSync(answerFile, 'utf8'); answer.quantities[0].value *= -1; writeFileSync(answerFile, JSON.stringify(answer));
   const failed = await command(['bench/grade-numeric.cjs', collection, edition, edition, BENCH, path.join(dir, 'numeric-fail')]);
   writeFileSync(answerFile, original);
   assert.equal(failed.code, 0, failed.output); assert.equal(JSON.parse(failed.output).outcomes.failed, 1);
+  const baselineDir = path.join(dir, 'baseline/cases/V3-STD-899/session');
+  const baseline = new Session(baselineDir, '');
+  writeFileSync(path.join(baselineDir, 'settings.json'), JSON.stringify({ variant: 'structureclaw' }));
+  const tool = async (name: string, args: object) => JSON.parse((await runTool(name, JSON.stringify(args), baseline)).text);
+  assert.equal((await tool('write_model', { model: cantilever })).valid, true);
+  const native = await tool('run_analysis', {});
+  const query = await tool('query_results', { runId: native.runId, items: ref.requests });
+  assert.ok(query.values.every((row: any) => typeof row.value === 'number'));
+  baseline.ledger.add('delivery', { turn: 't1' });
+  const baselineTurn = path.join(baselineDir, 'turns/t1'); mkdirSync(baselineTurn, { recursive: true });
+  writeFileSync(path.join(baselineTurn, 'answer.json'), original);
+  const baselineGrade = await command(['bench/grade-numeric.cjs', path.join(dir, 'baseline'), edition, edition, BENCH, path.join(dir, 'numeric-baseline')]);
+  assert.equal(baselineGrade.code, 0, baselineGrade.output);
+  assert.equal(JSON.parse(baselineGrade.output).traceability.structureclaw.rate, 1);
+  console.log(baselineGrade.output.trim());
   console.log(run.output.trim()); console.log(readFileSync(path.join(session, 'scripts/001.out.txt'), 'utf8').trim()); console.log(grading.output.trim());
 });
 

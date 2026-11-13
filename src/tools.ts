@@ -302,9 +302,12 @@ async function runScript(code: string, timeoutS: number, session: Session): Prom
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env)
     .filter((entry): entry is [string, string] => entry[1] !== undefined && !/KEY|TOKEN|SECRET|PASSWORD/i.test(entry[0])));
+  const opsLog = session.variant === 'codegen' ? path.join(scripts, `${name}.ops.jsonl`) : undefined;
+  if (opsLog) writeFileSync(opsLog, '');
   const started = Date.now();
   const outcome = await new Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }>(resolve => {
-    const child = spawn(SCRIPT_PYTHON, [file], { cwd: work, windowsHide: true, env: { ...env, PYTHONPATH: PY_DIR,
+    const child = spawn(SCRIPT_PYTHON, [file], { cwd: work, windowsHide: true, env: { ...env, PYTHONPATH: opsLog ? [path.join(PY_DIR, 'codegen'), PY_DIR].join(path.delimiter) : PY_DIR,
+      ...(opsLog ? { SCLAW_OPS_LOG: opsLog } : {}),
       PYTHONIOENCODING: 'utf-8', SCLAW_RPC_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, SCLAW_RPC_TOKEN: token } });
     let stdout = '';
     let stderr = '';
@@ -320,6 +323,7 @@ async function runScript(code: string, timeoutS: number, session: Session): Prom
   const runs = [...session.runs.keys()].filter(id => !before.runs.has(id));
   const versions = session.versions.slice(before.versions).map(item => item.version);
   session.ledger.add('script', { file: `scripts/${name}.py`, sha256: createHash('sha256').update(code).digest('hex'), exitCode: outcome.exitCode,
+    ...(opsLog ? { opsLog: { path: `scripts/${name}.ops.jsonl`, sha256: createHash('sha256').update(readFileSync(opsLog)).digest('hex') } } : {}),
     timedOut: outcome.timedOut, durationMs: Date.now() - started, runs, modelVersions: versions, queries: session.queries.length - before.queries });
   return { exitCode: outcome.exitCode, timedOut: outcome.timedOut, seconds: (Date.now() - started) / 1000, runs, modelVersions: versions,
     stdout: tail(outcome.stdout, 10_000), stderr: tail(outcome.stderr, 4_000) };
