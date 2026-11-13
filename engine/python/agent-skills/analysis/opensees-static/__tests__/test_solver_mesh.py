@@ -290,3 +290,19 @@ def test_density_mass_source_still_requires_density():
     model.materials[0].rho = None
     with pytest.raises(ValueError, match='rho'):
         density_masses(model)
+
+
+def test_near_singular_mechanism_is_not_reported_as_solved():
+    # A beam whose left support misses uz can rotate about the right support; these properties solve without an error code.
+    payload = beam().model_dump(exclude_unset=True)
+    payload['nodes'] = [{'id':'A','x':0,'y':0,'z':0,'restraints':[True,True,False,True,False,True]},
+                        {'id':'M','x':5,'y':0,'z':0},
+                        {'id':'B','x':10,'y':0,'z':0,'restraints':[False,True,True,True,False,True]}]
+    payload['elements'] = [{'id':m,'type':'beam','nodes':n,'material':'steel','section':'s'} for m, n in (('b1',['A','M']),('b2',['M','B']))]
+    payload['materials'][0]['E'] = 206000
+    payload['sections'][0]['properties'].update(A=0.008192, Iy=0.00022965)
+    payload['load_cases'][0]['loads'] = [{'node':'M','fz':-1}]
+    with pytest.raises(RuntimeError, match='unbalanced'):
+        solve(StructureModelV2.model_validate(payload))
+    payload['nodes'][0]['restraints'][2] = True
+    assert solve(StructureModelV2.model_validate(payload))['displacements']['M']['uz'] == pytest.approx(-1*10**3/(48*206000000*0.00022965), rel=1e-6)

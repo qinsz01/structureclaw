@@ -75,6 +75,22 @@ class OpenSeesStaticExecutor:
             if code != 0:
                 raise RuntimeError(f'OpenSees static analysis failed with code {code}; check stability and restraints')
             ops.reactions()
+            # A near-singular stiffness can solve without an error code; an unstable structure then leaves free DOFs unbalanced.
+            held = {t: set(ops.getFixedDOFs(t)) for t in ops.getFixedNodes()}
+            for t in ops.getConstrainedNodes():
+                held.setdefault(t, set()).update(ops.getConstrainedDOFs(t))
+            for t in ops.getRetainedNodes():
+                held.setdefault(t, set()).update(ops.getRetainedDOFs(t))
+            unbalanced, scale = 0.0, 0.0
+            for t in ops.getNodeTags():
+                for dof, value in enumerate(ops.nodeReaction(t), 1):
+                    if dof in held.get(t, ()):
+                        scale = max(scale, abs(value))
+                    else:
+                        unbalanced = max(unbalanced, abs(value))
+                scale = max([scale, *map(abs, ops.nodeUnbalance(t))])
+            if unbalanced > max(1e-9, 1e-3*scale):
+                raise RuntimeError(f'OpenSees static analysis left a free DOF unbalanced by {unbalanced:.3g}; check stability and restraints')
             all_displacements, all_reactions = {}, {}
             for node in mesh.model.nodes:
                 tag = builder._ops_node_tag(node.id)
