@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { complete, type ContentPart, type LlmConfig } from './llm.ts';
 import { toolSpecs, runTool } from './tools.ts';
-import { checkAnswer, parseAnswerJson, type AnswerCheck } from './evidence.ts';
+import { checkAnswer, type AnswerCheck } from './evidence.ts';
 import type { Session } from './session.ts';
 
 export interface TurnResult { answer: string; check: AnswerCheck; llmCalls: number; toolCalls: number; budgetExhausted: boolean }
@@ -79,10 +79,8 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
 }
 
 function finish(session: Session, answer: string, llmCalls: number, toolCalls: number, budgetExhausted: boolean): TurnResult {
-  const reported = session.variant === 'codegen' ? parseAnswerJson(answer) : undefined;
-  const check: AnswerCheck = session.variant === 'codegen'
-    ? { ...checkAnswer('', [], [], []), format: reported ? 'json' : 'text', quantities: Array.isArray(reported?.quantities) ? reported.quantities.length : 0 }
-    : checkAnswer(answer, session.queries, [...session.runs.keys()], session.sources);
+  // A codegen session has no queries or runs, so the check records every reported number as unbound.
+  const check = checkAnswer(answer, session.queries, [...session.runs.keys()], session.sources);
   session.ledger.add('answer', { sha256: createHash('sha256').update(answer).digest('hex'), chars: answer.length, check, llmCalls, toolCalls, budgetExhausted });
   session.saveTranscript();
   return { answer, check, llmCalls, toolCalls, budgetExhausted };

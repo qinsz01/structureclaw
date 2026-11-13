@@ -79,6 +79,6 @@ test('codegen accepts the answer once without evidence checking and still logs i
   const result = await runTurn(new Session(dir, prompt, new Set(), 'codegen'), {
     baseUrl: `http://127.0.0.1:${(fake.address() as { port: number }).port}`, model: 'fake', apiKey: 'fake',
   }, 'Report a quantity');
-  assert.equal(calls, 1); assert.equal(result.check.quantities, 1); assert.deepEqual(result.check.unbound, []);
+  assert.equal(calls, 1); assert.equal(result.check.quantities, 1); assert.deepEqual(result.check.unbound, ['q']);
   assert.match(readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8'), /"kind":"answer"/);
 });
