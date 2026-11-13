@@ -19,7 +19,7 @@ Axes: right-handed global X, Y, Z with Z up. A 2-D model lies in the X-Z plane, 
 }
 ```
 
-For 3-D use `"dimension": "3d"` and omit `plane`.
+For 3-D use `"dimension": "3d"` and omit `plane`. Set every `analysis_control` switch explicitly; `rigid_floor` is on unless you turn it off.
 
 ## Nodes
 
@@ -39,12 +39,13 @@ For 3-D use `"dimension": "3d"` and omit `plane`.
 
 `{"id": "M1", "name": "Q355", "E": 206000, "G": 79230.77, "nu": 0.3, "rho": 7850, "category": "steel"}`
 
-`nu` is required and must be below 0.5. `category` is steel, concrete, rebar or other, and every material has one.
+`nu` is required and must be below 0.5. `category` is steel, concrete, rebar or other, and every material has one. Inputs often call it `type`, and it must be carried over.
 
 ## Sections
 
 `{"id": "S1", "name": "B1", "type": "rectangular", "shape": {"kind": "rectangular", "H": 600, "B": 300}, "properties": {"A": 0.18, "Iy": 0.0054, "Iz": 0.00135, "J": 0.0037}}`
 
+- Given `properties` are used as they are.
 - Shape kinds include rectangular, circular, I, H, T, L, box, pipe, hollow-circular, channel and custom. Dimensions are in mm.
 
 ## Loads

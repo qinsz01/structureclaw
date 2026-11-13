@@ -8,7 +8,7 @@ import path from 'node:path';
 import { FEATURES, parseDisabled, readReference, referenceTopics, renderPrompt } from '../src/ablation.ts';
 import { runTurn } from '../src/agent.ts';
 import { Session } from '../src/session.ts';
-import { TOOL_SPECS, toolSpecs, runTool } from '../src/tools.ts';
+import { toolSpecs, runTool } from '../src/tools.ts';
 import { cantilever } from './fixtures.ts';
 
 const template = readFileSync(new URL('../src/prompt.md', import.meta.url), 'utf8');
@@ -22,9 +22,8 @@ const tool = async (s: Session, name: string, args: object = {}) => JSON.parse((
 const ledger = (s: Session) => readFileSync(path.join(s.dir, 'ledger.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
 
 // Hashes captured from bf52b66, before the change; includes every description and parameter.
-test('all enabled: original tool contract and exact prompt except the conventions instruction', async t => {
-  assert.equal(sha(JSON.stringify(toolSpecs(new Set()))), '75323ce8835e308b3abbd04e96cdd7930fc44ef0c9009e2fb36f53d044d8720b');
-  assert.deepEqual(toolSpecs(new Set()), TOOL_SPECS);
+test('all enabled: original tool contract and exact prompt except the conventions topic', async t => {
+  assert.equal(sha(JSON.stringify(toolSpecs(new Set())).replace('Topics: conventions, ', 'Topics: ')), '75323ce8835e308b3abbd04e96cdd7930fc44ef0c9009e2fb36f53d044d8720b');
   assert.equal(sha(renderPrompt(template, new Set()).replace('"structure-model" and "conventions"', '"structure-model"')), '2c9788b55c82c0c74e0323c377adc9e2f88b5dfe7fd4d9e01d3af901e9f2600c');
   const report = await tool(session(t), 'write_model', { model: cantilever });
   assert.equal(report.valid, true);
@@ -50,7 +49,7 @@ test('evidence: removes number feedback while keeping hints, assumptions and the
   assert.ok(ledger(s)[0].trace.numbers > 0);
   assert.equal(ledger(s)[0].supportConflicts.length, 1);
   const specs = toolSpecs(s.disabled);
-  assert.equal(specs.length, TOOL_SPECS.length);
+  assert.equal(specs.length, toolSpecs(new Set()).length);
   const write = specs.find(tool => tool.function.name === 'write_model')!.function;
   assert.doesNotMatch(write.description, /cannot be found|declare derived/);
   assert.ok((write.parameters as { properties: Record<string, unknown> }).properties.assumptions);
@@ -76,7 +75,7 @@ test('hints: keeps validation and tracing, but removes all four hints and retain
   assert.ok(record.sectionNotes.length > 0);
   const enabled = await tool(session(t), 'write_model', { model });
   assert.ok(enabled.sectionNotes.length > 0); assert.ok(enabled.analysisControlNote); assert.ok(enabled.loadTotals);
-  assert.deepEqual(toolSpecs(s.disabled), TOOL_SPECS);
+  assert.deepEqual(toolSpecs(s.disabled), toolSpecs(new Set()));
   assert.equal(String(s.messages[0].content), renderPrompt(template, new Set()));
 });
 
@@ -114,6 +113,7 @@ test('scripting: tool is absent and cannot be called directly; final message is 
   const s = session(t, ['scripting']);
   assert.ok(!toolSpecs(s.disabled).some(tool => tool.function.name === 'run_python'));
   assert.match((await tool(s, 'run_python', { code: 'print(1)' })).error, /disabled/);
+  assert.match((await tool(s, 'read_reference', { topic: 'scripting' })).error, /Unknown topic/);
   assert.doesNotMatch(String(s.messages[0].content), /run_python|script|answer.json/);
   assert.match(String(s.messages[0].content), /final message, the one without tool calls, is the answer\./);
 });

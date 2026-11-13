@@ -20,65 +20,57 @@ const SWITCHES = ['self_weight', 'p_delta', 'rigid_floor', 'rigid_offsets', 'con
 export interface ToolOutput { text: string; images?: string[] }
 type Handler = (args: Json, session: Session) => Promise<Json | ToolOutput>;
 
-// The prompt introduces conventions; keep the original tool description unchanged.
-const topics = () => referenceTopics(new Set(['conventions']));
-
-export const TOOL_SPECS: ToolSpec[] = [
-  spec('read_input', 'Read an attached file by name (JSON and text are paged; images are shown to you). Use name "model" for the current model, or "model:v3" for a saved version.', {
-    name: { type: 'string' }, offset: { type: 'integer', description: 'Character offset for the next page' },
-  }, ['name']),
-  spec('read_reference', `Read a StructureClaw reference note. Topics: ${topics().join(', ')}.`, {
-    topic: { type: 'string' },
-  }, ['topic']),
-  spec('write_model', 'Create the model (pass `model`, a complete StructureModelV2 object) or change it (pass `patch`, JSON Patch operations on the current model). The result is validated and saved as a new version. Numbers that cannot be found in the inputs are reported; declare derived or assumed ones in `assumptions`.', {
-    model: { type: 'object', description: 'Complete StructureModelV2 model' },
-    patch: { type: 'array', description: 'JSON Patch operations: {op: add|replace|remove, path: "/nodes/0/x", value}', items: { type: 'object' } },
-    assumptions: { type: 'array', description: 'Values not taken from the inputs: {path: "nodes[*].z", reason}', items: { type: 'object' } },
-    note: { type: 'string', description: 'What this version changes' },
-  }, []),
-  spec('restore_model', 'Make an earlier model version current again (for undo or restore requests).', {
-    version: { type: 'integer' },
-  }, ['version']),
-  spec('run_analysis', 'Solve the current model. Returns an immutable runId. Static: without loadCases/combinations, every case and combination is solved. Dynamic: pass type "dynamic", method and settings (see the engines reference).', {
-    engine: { type: 'string', enum: Object.keys(ENGINES), description: 'Default opensees' },
-    type: { type: 'string', enum: ['static', 'dynamic', 'seismic', 'nonlinear'], description: 'Default static' },
-    loadCases: { type: 'array', items: { type: 'string' } },
-    combinations: { type: 'array', items: { type: 'string' } },
-    method: { type: 'string', enum: ['modal', 'time_history'], description: 'Dynamic only' },
-    settings: { type: 'object', description: 'Dynamic only: numModes, direction, massSource, massDirections, timeStep, duration, dampingRatio, groundMotionFile (+ groundMotionColumn) or groundMotion, groundMotionUnit, monitorNodeIds, monitorElementIds, monitorSupportNodeIds' },
-  }, []),
-  spec('query_results', 'Read values from a run. Static items use location + component. Node components: ux uy uz rx ry rz (displacement), Fx Fy Fz Mx My Mz (reaction). Member components: N V2 V3 T M2 M3 (signed section force at positionM from the first node; side "right" at the start, "left" at the end). Dynamic items use path (+ operation), as in the results reference.', {
-    runId: { type: 'string', description: 'Default: the latest run' },
-    items: {
-      type: 'array',
+/** The tools a session offers; a disabled feature takes its tool and the sentences about it. */
+export function toolSpecs(disabled: ReadonlySet<string>): ToolSpec[] {
+  const on = (feature: string) => !disabled.has(feature);
+  return [
+    spec('read_input', `Read an attached file by name (JSON and text are paged; images are shown to you). Use name "model" for the current model${on('versions') ? ', or "model:v3" for a saved version' : ''}.`, {
+      name: { type: 'string' }, offset: { type: 'integer', description: 'Character offset for the next page' },
+    }, ['name']),
+    spec('read_reference', `Read a StructureClaw reference note. Topics: ${referenceTopics(disabled).join(', ')}.`, {
+      topic: { type: 'string' },
+    }, ['topic']),
+    spec('write_model', 'Create the model (pass `model`, a complete StructureModelV2 object) or change it (pass `patch`, JSON Patch operations on the current model). The result is validated and saved as a new version.'
+      + (on('evidence') ? ' Numbers that cannot be found in the inputs are reported; declare derived or assumed ones in `assumptions`.' : ''), {
+      model: { type: 'object', description: 'Complete StructureModelV2 model' },
+      patch: { type: 'array', description: 'JSON Patch operations: {op: add|replace|remove, path: "/nodes/0/x", value}', items: { type: 'object' } },
+      assumptions: { type: 'array', description: 'Values not taken from the inputs: {path: "nodes[*].z", reason}', items: { type: 'object' } },
+      note: { type: 'string', description: 'What this version changes' },
+    }, []),
+    ...on('versions') ? [spec('restore_model', 'Make an earlier model version current again (for undo or restore requests).', {
+      version: { type: 'integer' },
+    }, ['version'])] : [],
+    spec('run_analysis', 'Solve the current model. Returns an immutable runId. Static: without loadCases/combinations, every case and combination is solved. Dynamic: pass type "dynamic", method and settings (see the engines reference).', {
+      engine: { type: 'string', enum: Object.keys(ENGINES), description: 'Default opensees' },
+      type: { type: 'string', enum: ['static', 'dynamic', 'seismic', 'nonlinear'], description: 'Default static' },
+      loadCases: { type: 'array', items: { type: 'string' } },
+      combinations: { type: 'array', items: { type: 'string' } },
+      method: { type: 'string', enum: ['modal', 'time_history'], description: 'Dynamic only' },
+      settings: { type: 'object', description: 'Dynamic only: numModes, direction, massSource, massDirections, timeStep, duration, dampingRatio, groundMotionFile (+ groundMotionColumn) or groundMotion, groundMotionUnit, monitorNodeIds, monitorElementIds, monitorSupportNodeIds' },
+    }, []),
+    spec('query_results', 'Read values from a run. Static items use location + component. Node components: ux uy uz rx ry rz (displacement), Fx Fy Fz Mx My Mz (reaction). Member components: N V2 V3 T M2 M3 (signed section force at positionM from the first node; side "right" at the start, "left" at the end). Dynamic items use path (+ operation), as in the results reference.', {
+      runId: { type: 'string', description: 'Default: the latest run' },
       items: {
-        type: 'object',
-        properties: {
-          id: { type: 'string', description: 'Your label, e.g. the requested quantity ID' },
-          selection: { type: 'object', description: '{kind: case|combination, id}; may be omitted when the run has one' },
-          location: { type: 'object', description: '{kind: node, id} or {kind: member, id, positionM, side}' },
-          component: { type: 'string' },
-          unit: { type: 'string', description: 'Wanted unit for static items, e.g. m, mm, kN, kN.m' },
-          path: { type: 'array', items: { type: ['string', 'integer'] }, description: 'Result data path, e.g. ["modes", 0, "period"] or ["timeHistory", "*", "nodes", "N3", "ux"]' },
-          operation: { type: 'string', enum: ['max_abs'], description: 'Largest magnitude, sign kept; a timeHistory peak also returns its time' },
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'Your label, e.g. the requested quantity ID' },
+            selection: { type: 'object', description: '{kind: case|combination, id}; may be omitted when the run has one' },
+            location: { type: 'object', description: '{kind: node, id} or {kind: member, id, positionM, side}' },
+            component: { type: 'string' },
+            unit: { type: 'string', description: 'Wanted unit for static items, e.g. m, mm, kN, kN.m' },
+            path: { type: 'array', items: { type: ['string', 'integer'] }, description: 'Result data path, e.g. ["modes", 0, "period"] or ["timeHistory", "*", "nodes", "N3", "ux"]' },
+            operation: { type: 'string', enum: ['max_abs'], description: 'Largest magnitude, sign kept; a timeHistory peak also returns its time' },
+          },
         },
       },
-    },
-  }, ['items']),
-  spec('run_python', 'Run a Python script for bulk work: generating models or loads, many analyses, envelopes over results, design searches. The script can `import sclaw` (see the scripting reference); its write_model, run_analysis and query calls are recorded exactly like tool calls. Printed output is returned.', {
-    code: { type: 'string', description: 'Python 3 source' },
-    timeoutS: { type: 'integer', description: 'Default 600, at most 3600' },
-  }, ['code']),
-];
-
-export function toolSpecs(disabled: ReadonlySet<string>): ToolSpec[] {
-  return TOOL_SPECS.filter(tool => !(tool.function.name === 'restore_model' && disabled.has('versions'))
-    && !(tool.function.name === 'run_python' && disabled.has('scripting'))).map(tool => {
-    let { description } = tool.function;
-    if (tool.function.name === 'read_input' && disabled.has('versions')) description = description.replace(', or "model:v3" for a saved version', '');
-    if (tool.function.name === 'write_model' && disabled.has('evidence')) description = description.replace(' Numbers that cannot be found in the inputs are reported; declare derived or assumed ones in `assumptions`.', '');
-    return { ...tool, function: { ...tool.function, description } };
-  });
+    }, ['items']),
+    ...on('scripting') ? [spec('run_python', 'Run a Python script for bulk work: generating models or loads, many analyses, envelopes over results, design searches. The script can `import sclaw` (see the scripting reference); its write_model, run_analysis and query calls are recorded exactly like tool calls. Printed output is returned.', {
+      code: { type: 'string', description: 'Python 3 source' },
+      timeoutS: { type: 'integer', description: 'Default 600, at most 3600' },
+    }, ['code'])] : [],
+  ];
 }
 
 function spec(name: string, description: string, properties: Json, required: string[]): ToolSpec {

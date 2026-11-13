@@ -11,7 +11,7 @@ import { Session } from './session.ts';
 import { runTurn } from './agent.ts';
 import { answerJsonText } from './evidence.ts';
 import type { LlmConfig } from './llm.ts';
-import { parseDisabled, readReference, referenceTopics, renderPrompt } from './ablation.ts';
+import { parseDisabled, readReference, referenceTopics } from './ablation.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, 'max-calls': { type: 'string' }, disable: { type: 'string' } } });
@@ -22,8 +22,8 @@ const disabled = parseDisabled(values.disable ? values.disable.split(',').map(na
 const llm: LlmConfig = JSON.parse(readFileSync(process.env.SCLAW_LLM_CONFIG ?? path.join(ROOT, 'llm.local.json'), 'utf8'));
 const out = path.resolve(values.out ?? path.join(ROOT, 'runs', `${path.basename(caseDir)}-${new Date().toISOString().replace(/[:.]/g, '-')}`));
 const maxCalls = Number(values['max-calls'] ?? 30);
-const prompt = renderPrompt(readFileSync(path.join(ROOT, 'src/prompt.md'), 'utf8'), disabled);
-const session = new Session(out, prompt, disabled);
+const session = new Session(out, readFileSync(path.join(ROOT, 'src/prompt.md'), 'utf8'), disabled);
+const prompt = String(session.messages[0].content);
 // What produced this session (never the API key), so a collection can state its execution specification.
 // An installed package has no Git checkout, so its commit is unknown.
 const fromGit = existsSync(path.join(ROOT, '.git'));

@@ -36,7 +36,7 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
         // and uses the configured retry fields, which can switch reasoning off for that one call.
         retrying = reply.finishReason === 'length';
         session.messages.push({ role: 'user', content: retrying
-          ? 'Your previous reply ran out of output space while you were still reasoning, so nothing was sent. Do not re-derive everything: take the next concrete step now as a tool call. ' + (session.disabled.has('scripting') ? '' : 'A longer computation can go into a run_python script.')
+          ? 'Your previous reply ran out of output space while you were still reasoning, so nothing was sent. Do not re-derive everything: take the next concrete step now as a tool call.' + (session.disabled.has('scripting') ? '' : ' A longer computation can go into a run_python script.')
           : 'Your reply was empty. Continue the task.' });
         continue;
       }

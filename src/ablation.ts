@@ -16,9 +16,9 @@ export function renderPrompt(template: string, disabled: ReadonlySet<string>): s
     (_match, feature: string, text: string) => disabled.has(feature) ? '' : text);
 }
 
+// A reference named after a feature (conventions, scripting) goes with it.
 export function referenceTopics(disabled: ReadonlySet<string>): string[] {
-  return readdirSync(SKILLS).filter(name => name.endsWith('.md') && !(name === 'conventions.md' && disabled.has('conventions')))
-    .map(name => name.slice(0, -3));
+  return readdirSync(SKILLS).filter(name => name.endsWith('.md')).map(name => name.slice(0, -3)).filter(topic => !disabled.has(topic));
 }
 
 export function readReference(topic: string, disabled: ReadonlySet<string>): string {

@@ -7,7 +7,7 @@ A run solves each requested load case or combination separately and keeps all th
 
 ## Dynamic analysis
 
-Call `run_analysis` with `type: "dynamic"`, a `method` and `settings`. Masses come from the model: nodal `mass` (tonne) with `massSource: "nodal"`, or material density with `"member-density"`.
+Call `run_analysis` with `type: "dynamic"`, a `method` and `settings`. Masses come from the model: nodal `mass` (tonne) with `massSource: "nodal"`, or material density with `"member-density"`. Use the mass source and mass directions the task states, and set them in the model's `analysis_control` (`mass_source`, `mass_directions`) as well.
 
 - Modal: `method: "modal"`, settings `numModes`, `direction` ("x", "y" or "z"), `massSource`, `massDirections`.
 - Time history: `method: "time_history"`, settings `timeStep` (s), `duration` (s), `dampingRatio`, `direction`, `groundMotionUnit` ("m/s2" or "g"), `massSource`, `massDirections`, and the monitor IDs the task names (`monitorNodeIds`, `monitorElementIds`, `monitorSupportNodeIds`).
