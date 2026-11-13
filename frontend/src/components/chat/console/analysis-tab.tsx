@@ -62,7 +62,7 @@ export function AnalysisTabContent({ workspace, runId, onRunChange, selection, o
         {Object.keys(run.results).map(item => <option key={item}>{item}</option>)}
       </select></label>}
     </div>
-    {snapshot ? <div className="h-[max(480px,calc(100vh-360px))] overflow-hidden rounded-2xl border border-border/70" data-testid="model-view"><StructuralViewer embedded open snapshot={snapshot} locale={locale} t={t}
+    {snapshot ? <div className="h-[max(420px,calc(100vh-332px))] overflow-hidden rounded-2xl border border-border/70" data-testid="model-view"><StructuralViewer embedded open snapshot={snapshot} locale={locale} t={t}
       figureKey={run?.runId ?? 'model'} onSelectCase={run ? onSelectionChange : undefined} fullscreen={fullscreen} onFullscreenChange={onFullscreenChange} onClose={() => onFullscreenChange(false)} /></div>
       : <div className="rounded-2xl border border-dashed border-border/70 p-6 text-sm text-muted-foreground">{t(current ? 'modelUnavailable' : 'analysisPanelIdleBody')}</div>}
     {run && <div className="space-y-4" data-testid="analysis-results">

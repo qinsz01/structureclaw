@@ -9,9 +9,9 @@ export function AnalysisPanel({ state }: { state: ConsoleState }) {
   const { t, activePanel, setActivePanel, workspace } = state
   const tabs = { context: t('contextTab'), analysis: t('analysisTab'), report: t('reportTab') }
   return <div data-testid="console-output-panel" className="flex h-full min-h-[320px] flex-col bg-card/95 xl:min-h-0 dark:bg-slate-950/90">
-    <div className="flex flex-col gap-4 border-b border-border/70 px-5 py-4 sm:flex-row sm:items-start sm:justify-between dark:border-white/10">
-      <div><p className="text-xs uppercase tracking-[0.24em] text-cyan-700/80 dark:text-cyan-200/70">{t('workspaceOutput')}</p><h2 className="mt-1 text-lg font-semibold">{t('analysisAndReport')}</h2></div>
-      <div className="grid w-full grid-cols-3 rounded-2xl border border-border/70 bg-background/70 p-1 sm:w-auto dark:border-white/10 dark:bg-white/5" role="tablist" aria-label={t('workspaceOutput')}
+    {/* The dialog already carries the title, so the tabs take a single short row. */}
+    <div className="flex border-b border-border/70 px-5 py-2 dark:border-white/10">
+      <div className="grid w-full grid-cols-3 rounded-xl border border-border/70 bg-background/70 p-1 sm:w-auto dark:border-white/10 dark:bg-white/5" role="tablist" aria-label={t('workspaceOutput')}
         onKeyDown={event => {
           const keys = Object.keys(tabs) as (keyof typeof tabs)[]
           const index = keys.indexOf(activePanel)
@@ -19,7 +19,7 @@ export function AnalysisPanel({ state }: { state: ConsoleState }) {
           if (next) { event.preventDefault(); setActivePanel(next); document.getElementById(`output-tab-${next}`)?.focus() }
         }}>
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map(tab => <button key={tab} type="button" role="tab" id={`output-tab-${tab}`} aria-controls="output-panel" aria-selected={activePanel === tab} tabIndex={activePanel === tab ? 0 : -1}
-          className={cn('rounded-xl px-4 py-2.5 text-sm font-medium transition', activePanel === tab ? 'bg-foreground text-background shadow-xs' : 'text-muted-foreground hover:text-foreground')} onClick={() => setActivePanel(tab)}>{tabs[tab]}</button>)}
+          className={cn('rounded-lg px-4 py-1.5 text-sm font-medium transition', activePanel === tab ? 'bg-foreground text-background shadow-xs' : 'text-muted-foreground hover:text-foreground')} onClick={() => setActivePanel(tab)}>{tabs[tab]}</button>)}
       </div>
     </div>
     <div data-testid="console-output-scroll" className="min-h-0 flex-1 overflow-auto p-5" role="tabpanel" id="output-panel" aria-labelledby={`output-tab-${activePanel}`}>
