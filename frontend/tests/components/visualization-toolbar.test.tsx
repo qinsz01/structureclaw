@@ -26,6 +26,16 @@ describe('viewer controls and session state', () => {
       expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
     }
   })
+  it('switches cases and vibration modes from the toolbar', () => {
+    const onChange = vi.fn(), onSelectCase = vi.fn(), t = (key: keyof typeof messages.en) => messages.en[key]
+    const modes = [{ period: 0.34, modeShape: {} }, { period: 0.28, modeShape: {} }]
+    const cases = [{ ...snapshot.cases[0], bucklingModes: modes }, { ...snapshot.cases[0], id: 'L', label: 'L' }]
+    render(<VisualizationToolbar snapshot={{ ...snapshot, cases }} state={createVizState('', { view: 'buckling' })} scaleRange={range} onChange={onChange} t={t} onSelectCase={onSelectCase} />)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'L' } })
+    expect(onSelectCase).toHaveBeenCalledWith('L')
+    fireEvent.click(screen.getByRole('button', { name: 'T2 = 0.280 s' }))
+    expect(onChange).toHaveBeenLastCalledWith({ mode: 1 })
+  })
   it('unlocks all supplied 3D components and only exposes in-plane 2D components', () => {
     const onChange = vi.fn(), t = (key: keyof typeof messages.en) => messages.en[key]
     const props = { state: createVizState('', { view: 'forces' }), scaleRange: range, onChange, t }

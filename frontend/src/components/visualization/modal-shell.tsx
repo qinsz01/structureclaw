@@ -152,9 +152,10 @@ export function VisualizationModalShell({
           role={inline ? 'region' : 'dialog'}
         >
           <div className="pointer-events-none absolute inset-0 bg-background dark:bg-background" />
-          <div className={cn('relative flex items-start justify-between gap-3 border-b border-border/70', inline ? 'flex-wrap px-3 py-2' : 'px-5 py-4')}>
-            <div className="min-w-0">
-              <p className="text-xs uppercase tracking-[0.24em] text-primary">{t('visualizationTitle')}</p>
+          <div className={cn('relative flex justify-between gap-3 border-b border-border/70', inline ? 'flex-wrap items-center px-3 py-2' : 'items-start px-5 py-4')}>
+            {/* Inline, the heading collapses to one line so the scene keeps the height. */}
+            <div className={cn('min-w-0', inline && 'flex flex-wrap items-center gap-x-3 [&>*]:mt-0')}>
+              <p className={cn('text-xs uppercase tracking-[0.24em] text-primary', inline && 'hidden')}>{t('visualizationTitle')}</p>
               <h2 className={cn('mt-1 font-semibold text-foreground', inline ? 'text-base' : 'text-2xl')}>{title}</h2>
               {snapshot?.runId && <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <button type="button" title={snapshot.runId} aria-label={t('visualizationCopyRunId')} data-testid="visualization-copy-run-id"
@@ -208,7 +209,7 @@ export function VisualizationModalShell({
             </div>
           </div>
 
-          <div className={cn('relative flex flex-col gap-2 border-b border-border/70', inline ? 'px-3 py-2' : 'px-5 py-4')}>
+          <div className={cn('relative flex gap-2 border-b border-border/70', inline ? 'flex-wrap items-center gap-x-4 px-3 py-2' : 'flex-col px-5 py-4')}>
             <div className="flex flex-wrap items-center gap-2">
               {availableViews.length === 1 ? <span className="rounded-full border border-border bg-background px-4 py-2 text-sm text-foreground">{t(getVisualizationViewLabelKey(availableViews[0]))}</span> : availableViews.map((view) => (
                 <button

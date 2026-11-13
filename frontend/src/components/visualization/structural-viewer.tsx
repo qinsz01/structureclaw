@@ -5,7 +5,6 @@ import type { MessageKey } from '@/lib/i18n'
 import type { AppLocale } from '@/lib/stores/slices/preferences'
 import { cn, formatNumber, formatResultNumber } from '@/lib/utils'
 import { viewerButtonClass } from './button-style'
-import { getBucklingModes, BucklingModePanel } from './extensions'
 import { VisualizationModalShell } from './modal-shell'
 import { StructuralScene } from './structural-scene'
 import { getMemberDisplacementMagnitude, getElementMetric, getResultPeak, getNodeReactionMagnitude, getNodeReactionMomentMagnitude, isForceComponent, isMomentMetric, forceMetricLabel, isLoadVisible, type ForceMetric } from './structural-scene-utils'
@@ -116,6 +115,7 @@ export type StructuralViewerProps = {
   initialForceMetric?: ForceMetric
   figureKey?: string
   onChangeCase?: () => void
+  onSelectCase?: (caseId: string) => void
   queryResult?: ReactNode
   querySelection?: { field: string; component: string }
   queryBusy?: boolean
@@ -131,7 +131,7 @@ export type StructuralViewerProps = {
 
 export function StructuralViewer({
   embedded, fullscreen, onFullscreenChange, responseKey, onViewChange, onSelectObject, selectedPositionM,
-  selectedObject, onQueryObject, queryObjectKinds, initialView, initialForceMetric, figureKey, onChangeCase, queryResult, querySelection, queryBusy,
+  selectedObject, onQueryObject, queryObjectKinds, initialView, initialForceMetric, figureKey, onChangeCase, onSelectCase, queryResult, querySelection, queryBusy,
   open,
   snapshot,
   locale,
@@ -164,7 +164,6 @@ export function StructuralViewer({
     () => snapshot?.cases.find((item) => item.id === snapshot.defaultCaseId) || null,
     [snapshot]
   )
-  const bucklingModes = useMemo(() => getBucklingModes(snapshot, activeCase), [snapshot, activeCase])
   const caseSnapshot = useMemo(() => snapshot && activeCase?.availableViews
     ? { ...snapshot, availableViews: activeCase.availableViews } : snapshot, [snapshot, activeCase])
   const selectedNode = useMemo(
@@ -210,6 +209,11 @@ export function StructuralViewer({
       selection: selectedObject ? { kind: selectedObject.kind, id: selectedObject.id } : null,
     } })
   }, [open, snapshot, activeCase, figureKey, initialView, initialForceMetric, selectedObject, deformationScaleRange.recommended])
+
+  // A case switched within one figure keeps the view but takes its own deformation scale.
+  useEffect(() => {
+    dispatch({ type: 'patch', patch: { deformScale: deformationScaleRange.recommended } })
+  }, [activeCase?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (selectedObject) dispatch({ type: 'patch', patch: { selection: selectedObject } })
@@ -264,14 +268,6 @@ export function StructuralViewer({
             <div className="rounded-2xl border border-accent/40 bg-accent/10 p-4 text-sm leading-6 text-foreground">
               {snapshot.statusMessage}
             </div>
-          ) : null}
-          {view === 'buckling' && bucklingModes.length ? (
-            <BucklingModePanel
-              modes={bucklingModes}
-              activeIndex={bucklingModeIndex}
-              title={t('visualizationViewBuckling')}
-              onSelect={bucklingModes.length > 1 ? mode => patch({ mode }) : undefined}
-            />
           ) : null}
           {snapshot?.unsupportedElementTypes.length ? (
             <div className="rounded-2xl border border-accent/40 bg-accent/10 p-4 text-sm leading-6 text-foreground">
@@ -512,14 +508,13 @@ export function StructuralViewer({
     >
       {snapshot && activeCase ? (
         <div className="flex h-full min-h-0 flex-col">
-          <VisualizationToolbar snapshot={caseSnapshot || snapshot} state={state} scaleRange={deformationScaleRange} onChange={patch} t={t} />
-          <div className="flex items-center justify-end border-b border-border px-4 py-2">
-            <button className={cn('rounded-full px-3 py-1.5 text-sm', viewerButtonClass())}
+          <VisualizationToolbar snapshot={caseSnapshot || snapshot} state={state} scaleRange={deformationScaleRange} onChange={patch} t={t} onSelectCase={onSelectCase}>
+            <button className={cn('rounded-full px-3 py-2 text-sm', viewerButtonClass())}
               disabled={isExporting} type="button" onClick={() => {
                 setIsExporting(true)
                 exportRef.current?.exportPng(snapshot.title.replace(/[^a-z0-9_-]/gi, '_'), 2, () => setIsExporting(false))
               }}>{t('visualizationExportPng')}</button>
-          </div>
+          </VisualizationToolbar>
           <div className="min-h-0 flex-1" data-testid="visualization-modal-scene">
             <StructuralScene
               activeCase={activeCase}

@@ -52,12 +52,12 @@ export function AnalysisTabContent({ workspace, runId, onRunChange, selection, o
         <option value="">{t('currentModel')}</option>
         {workspace?.results.runs.map(item => <option key={item.runId} value={item.runId}>v{item.modelVersion} · {item.runId.slice(0, 8)} · {item.executionStatus}</option>)}
       </select></label>
-      {run && <label>{t('resultCase')}<select aria-label={t('resultCase')} value={key} onChange={event => onSelectionChange(event.target.value)}>
+      {run && !snapshot && <label>{t('resultCase')}<select aria-label={t('resultCase')} value={key} onChange={event => onSelectionChange(event.target.value)}>
         {Object.keys(run.results).map(item => <option key={item}>{item}</option>)}
       </select></label>}
     </div>
-    {snapshot ? <div className="h-[540px] min-h-80 overflow-hidden rounded-2xl border border-border/70" data-testid="model-view"><StructuralViewer embedded open snapshot={snapshot} locale={locale} t={t}
-      fullscreen={fullscreen} onFullscreenChange={onFullscreenChange} onClose={() => onFullscreenChange(false)} /></div>
+    {snapshot ? <div className="h-[min(78vh,860px)] min-h-[560px] overflow-hidden rounded-2xl border border-border/70" data-testid="model-view"><StructuralViewer embedded open snapshot={snapshot} locale={locale} t={t}
+      figureKey={run?.runId ?? 'model'} onSelectCase={run ? onSelectionChange : undefined} fullscreen={fullscreen} onFullscreenChange={onFullscreenChange} onClose={() => onFullscreenChange(false)} /></div>
       : <div className="rounded-2xl border border-dashed border-border/70 p-6 text-sm text-muted-foreground">{t(current ? 'modelUnavailable' : 'analysisPanelIdleBody')}</div>}
     {run && <div className="space-y-4" data-testid="analysis-results">
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><h3>{t('analysisTab')}</h3><code>{run.runId}</code></div>

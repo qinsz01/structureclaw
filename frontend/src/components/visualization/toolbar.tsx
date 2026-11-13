@@ -1,13 +1,16 @@
 "use client"
+import type { ReactNode } from 'react'
 import type { MessageKey } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+import { getBucklingModes, modeLabel } from './extensions'
 import type { VisualizationSnapshot } from './types'
 import { forceMetricLabel, getElementMetric } from './structural-scene-utils'
 import { availableMetrics, hasCaseLoads, viewControls, type VizState } from './state'
 import { viewerButtonClass } from './button-style'
 
-type Props = { snapshot: VisualizationSnapshot; state: VizState; scaleRange: { min: number; max: number; step: number }; onChange: (patch: Partial<VizState>) => void; t: (key: MessageKey) => string }
-export function VisualizationToolbar({ snapshot, state, scaleRange, onChange, t }: Props) {
+type Props = { snapshot: VisualizationSnapshot; state: VizState; scaleRange: { min: number; max: number; step: number }; onChange: (patch: Partial<VizState>) => void; t: (key: MessageKey) => string
+  onSelectCase?: (caseId: string) => void; children?: ReactNode }
+export function VisualizationToolbar({ snapshot, state, scaleRange, onChange, t, onSelectCase, children }: Props) {
   const activeCase = snapshot.cases.find(item => item.id === snapshot.defaultCaseId)!
   const hasOrdinates = snapshot.elements.some(element => Math.abs(getElementMetric(activeCase, element.id, state.component) ?? 0) > 0)
   const controls = viewControls(state.view, hasCaseLoads(snapshot, activeCase))
@@ -18,7 +21,14 @@ export function VisualizationToolbar({ snapshot, state, scaleRange, onChange, t 
     ...(controls.legend ? [{ key: 'showLegend' as const, label: 'visualizationLegend' as const }] : []),
   ]
   const button = (active: boolean) => cn('rounded-full px-3 py-2 text-sm', viewerButtonClass(active))
+  const modes = state.view === 'buckling' ? getBucklingModes(snapshot, activeCase) : []
   return <div data-testid="visualization-toolbar" className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+    {onSelectCase && snapshot.cases.length > 1 && <select aria-label={t('visualizationCurrentCase')} value={snapshot.defaultCaseId}
+      className="rounded-full border border-border bg-background px-3 py-2 text-sm" onChange={event => onSelectCase(event.target.value)}>
+      {snapshot.cases.map(item => <option key={item.id} value={item.id}>{item.id}</option>)}
+    </select>}
+    {modes.map((mode, index) => <button key={index} type="button" aria-pressed={state.mode === index}
+      className={button(state.mode === index)} onClick={() => onChange({ mode: index })}>{modeLabel(mode, index)}</button>)}
     {controls.diagram && availableMetrics(snapshot, activeCase).map(component => <button key={component} type="button"
       aria-pressed={state.component === component} className={button(state.component === component)} onClick={() => onChange({ component })}>
       {forceMetricLabel(component, t)}
@@ -33,5 +43,6 @@ export function VisualizationToolbar({ snapshot, state, scaleRange, onChange, t 
     </label>}
     {toggles.map(({ key, label }) => <button key={key} type="button" className={button(state[key])}
       aria-pressed={state[key]} onClick={() => onChange({ [key]: !state[key] })}>{t(label)}</button>)}
+    {children && <div className="ml-auto">{children}</div>}
   </div>
 }

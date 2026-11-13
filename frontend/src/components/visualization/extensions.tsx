@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import type { MessageKey } from '@/lib/i18n'
 import type { ForceMetric } from './structural-scene-utils'
 import type {
@@ -66,55 +65,9 @@ function modeValue(mode: BucklingMode, index: number) {
     : { label: `T${index + 1}`, value: mode.period, unit: 's' }
 }
 
-/**
- * Shared buckling mode selector panel.
- * Pass interactive=true (with onSelect) for a clickable version, or omit for read-only display.
- */
-export function BucklingModePanel({
-  modes,
-  activeIndex,
-  title,
-  onSelect,
-}: {
-  modes: BucklingMode[]
-  activeIndex: number
-  title: string
-  onSelect?: (index: number) => void
-}): ReactNode {
-  return (
-    <div className="rounded-2xl border border-border/70 bg-card/80 p-4">
-      <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">{title}</div>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {modes.map((mode, index) => {
-          const active = activeIndex === index
-          const baseClass = `rounded-full border px-3 py-1.5 text-xs transition ${
-            active
-              ? 'border-primary bg-primary/15 text-foreground'
-              : 'border-border/70 bg-background/70 text-muted-foreground'
-          }`
-          const { label: name, value, unit } = modeValue(mode, index)
-          const label = `${name} = ${value.toFixed(3)}${unit && ` ${unit}`}`
-          if (onSelect) {
-            return (
-              <button
-                key={index}
-                className={`${baseClass} hover:text-foreground`}
-                onClick={() => onSelect(index)}
-                type="button"
-              >
-                {label}
-              </button>
-            )
-          }
-          return (
-            <div key={index} className={baseClass}>
-              {label}
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
+export function modeLabel(mode: BucklingMode, index: number) {
+  const { label, value, unit } = modeValue(mode, index)
+  return `${label} = ${value.toFixed(3)}${unit && ` ${unit}`}`
 }
 
 const visualizationExtensionRegistry: VisualizationExtensionDefinition[] = [
