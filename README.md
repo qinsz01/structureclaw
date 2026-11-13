@@ -102,6 +102,21 @@ ignored `llm.local.json`, then use `npm run web` (port 3000) or
 `.venv\Scripts\python.exe`. `npm pack` rebuilds the frontend automatically
 using the development dependencies installed above; it does not publish the package.
 
+Commercial `--variant codegen` runs on the licensed Windows host. Set
+`SCLAW_CODEGEN_PKPM_PYTHON` / `SCLAW_CODEGEN_YJK_PYTHON` to the vendor interpreters
+and `SCLAW_VENDOR_DOCS` to an external directory containing `pkpm/` and `yjk/`.
+Each directory supplies all documentation and official examples from the vendor's
+public repository: [YJKAPI Python](https://gitee.com/yjk-opensource/yjkapi_-python)
+(`8.0` for YJK 8.0) and [PKPM API](https://gitee.com/pkpmgh/pkpm-official---api-release)
+(the closest available branch to the installed version; `master` for PKPM 2027R1).
+Keep the repository files, extract interface text and type stubs from SDK archives,
+and provide searchable UTF-8 copies of document and source text as needed. Record
+the source URL, branch, commit and file SHA-256 hashes in external provenance and
+manifests. YJK GAMA pages and general PDF user manuals stay in the archive.
+Supply only official vendor material, without our adapter code, advice or examples;
+vendor files stay outside Git and npm. Set `SCLAW_CODEGEN_VENDOR_SMOKE=1` and run
+`node --import tsx --test test/vendor-smoke.test.ts` for the fake-model import check.
+
 ## Web workspace
 
 Conversations, selected attachments, tool progress, answers, model versions and

@@ -15,7 +15,7 @@ test('legacy console: Chinese, attachments, real tools/results, writable setting
   await capture('01-welcome-en.png')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Workspace Settings' })
-  await expect(settings.getByRole('tab')).toHaveCount(3)
+  await expect(settings.getByRole('tab')).toHaveText(['Model', 'Appearance', 'Data', 'Experiment'])
   await expect(settings.getByRole('textbox', { name: 'Model', exact: true })).toHaveValue('fake-browser-model')
   await expect(settings.getByLabel('API Token', { exact: true })).toHaveValue('')
   await page.getByRole('tab', { name: 'Appearance', exact: true }).click()
