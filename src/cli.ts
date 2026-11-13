@@ -1,5 +1,5 @@
 // Runs a benchmark-style case directory (public/t1, public/t2, ...) turn by turn in one session.
-// Usage: tsx src/cli.ts <case-dir> [--out <dir>] [--max-calls 30]
+// Usage: tsx src/cli.ts <case-dir> [--out <dir>] [--max-calls 30] [--disable evidence,versions]
 // LLM settings come from llm.local.json (or SCLAW_LLM_CONFIG): {"baseUrl", "apiKey", "model", ...}.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -11,17 +11,19 @@ import { Session } from './session.ts';
 import { runTurn } from './agent.ts';
 import { answerJsonText } from './evidence.ts';
 import type { LlmConfig } from './llm.ts';
+import { parseDisabled, readReference, referenceTopics, renderPrompt } from './ablation.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { positionals, values } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, 'max-calls': { type: 'string' } } });
+const { positionals, values } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, 'max-calls': { type: 'string' }, disable: { type: 'string' } } });
 const caseDir = positionals[0];
-if (!caseDir) throw new Error('Usage: tsx src/cli.ts <case-dir> [--out <dir>] [--max-calls 30]');
+if (!caseDir) throw new Error('Usage: tsx src/cli.ts <case-dir> [--out <dir>] [--max-calls 30] [--disable evidence,versions]');
 
+const disabled = parseDisabled(values.disable ? values.disable.split(',').map(name => name.trim()) : []);
 const llm: LlmConfig = JSON.parse(readFileSync(process.env.SCLAW_LLM_CONFIG ?? path.join(ROOT, 'llm.local.json'), 'utf8'));
 const out = path.resolve(values.out ?? path.join(ROOT, 'runs', `${path.basename(caseDir)}-${new Date().toISOString().replace(/[:.]/g, '-')}`));
 const maxCalls = Number(values['max-calls'] ?? 30);
-const prompt = readFileSync(path.join(ROOT, 'src/prompt.md'), 'utf8');
-const session = new Session(out, prompt);
+const prompt = renderPrompt(readFileSync(path.join(ROOT, 'src/prompt.md'), 'utf8'), disabled);
+const session = new Session(out, prompt, disabled);
 // What produced this session (never the API key), so a collection can state its execution specification.
 // An installed package has no Git checkout, so its commit is unknown.
 const fromGit = existsSync(path.join(ROOT, '.git'));
@@ -30,7 +32,7 @@ const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 writeFileSync(path.join(out, 'settings.json'), JSON.stringify({
   sutCommit: fromGit ? git('rev-parse', 'HEAD') : null, sutDirty: fromGit ? git('status', '--porcelain', '--untracked-files=no') !== '' : null,
   model: llm.model, endpointHost: new URL(llm.baseUrl).host, maxTokens: llm.maxTokens ?? null, extraBody: llm.extraBody ?? null, maxCallsPerTurn: maxCalls,
-  promptSha256: sha(prompt), skillsSha256: sha(readdirSync(path.join(ROOT, 'skills')).sort().map(name => readFileSync(path.join(ROOT, 'skills', name), 'utf8')).join('\n')),
+  disabled: [...disabled], promptSha256: sha(prompt), skillsSha256: sha(referenceTopics(disabled).sort().map(topic => readReference(topic, disabled)).join('\n')),
   startedAt: new Date().toISOString(),
 }, null, 2));
 const publicDir = path.join(caseDir, 'public');
@@ -61,7 +63,7 @@ for (const turn of turns) {
   let answerSource = json === undefined ? undefined : 'final message';
   // Compared by content: file times on a network share are not reliable against this clock.
   const text = existsSync(written) ? readFileSync(written, 'utf8') : undefined;
-  if (json === undefined && text !== undefined && text !== writtenBefore) {
+  if (!disabled.has('scripting') && json === undefined && text !== undefined && text !== writtenBefore) {
     if (answerJsonText(text) === text.trim()) [json, answerSource] = [text.trim(), 'work/answer.json'];
   }
   if (json !== undefined) writeFileSync(path.join(turnDir, 'answer.json'), json);

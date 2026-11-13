@@ -1,0 +1,28 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const FEATURES = ['evidence', 'hints', 'versions', 'conventions', 'scripting'] as const;
+const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../skills');
+
+export function parseDisabled(names: string[]): Set<string> {
+  for (const name of names) if (!(FEATURES as readonly string[]).includes(name)) throw new Error(`Unknown disabled feature: ${name}`);
+  return new Set(names.sort());
+}
+
+// Mark only the text that disappears, so the enabled prompt keeps its exact wording and spacing.
+export function renderPrompt(template: string, disabled: ReadonlySet<string>): string {
+  return template.replace(/<!--(evidence|versions|conventions|scripting)-->([\s\S]*?)<!--\/\1-->/g,
+    (_match, feature: string, text: string) => disabled.has(feature) ? '' : text);
+}
+
+export function referenceTopics(disabled: ReadonlySet<string>): string[] {
+  return readdirSync(SKILLS).filter(name => name.endsWith('.md') && !(name === 'conventions.md' && disabled.has('conventions')))
+    .map(name => name.slice(0, -3));
+}
+
+export function readReference(topic: string, disabled: ReadonlySet<string>): string {
+  const topics = referenceTopics(disabled);
+  if (!topics.includes(topic)) throw new Error(`Unknown topic. Topics: ${topics.join(', ')}`);
+  return readFileSync(path.join(SKILLS, `${topic}.md`), 'utf8');
+}

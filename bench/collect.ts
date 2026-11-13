@@ -33,7 +33,7 @@ function write(relative: string, value: unknown) {
 
 const cases = readdirSync(path.join(collection, 'cases')).sort();
 const settings = cases.map(name => json(path.join(collection, 'cases', name, 'session', 'settings.json')));
-const fields = ['sutCommit', 'sutDirty', 'model', 'endpointHost', 'maxTokens', 'extraBody', 'maxCallsPerTurn', 'promptSha256', 'skillsSha256'];
+const fields = ['sutCommit', 'sutDirty', 'model', 'endpointHost', 'maxTokens', 'extraBody', 'maxCallsPerTurn', 'promptSha256', 'skillsSha256', 'disabled'];
 const spec = Object.fromEntries(fields.map(field => [field, settings[0][field]]));
 for (const [index, item] of settings.entries()) {
   for (const field of fields) {

@@ -1,7 +1,7 @@
 // The agent: one loop of model calls and tool calls per user turn.
 import { createHash } from 'node:crypto';
 import { complete, type ContentPart, type LlmConfig } from './llm.ts';
-import { TOOL_SPECS, runTool } from './tools.ts';
+import { toolSpecs, runTool } from './tools.ts';
 import { checkAnswer, type AnswerCheck } from './evidence.ts';
 import type { Session } from './session.ts';
 
@@ -21,7 +21,7 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
   let retrying = false;
   while (llmCalls < maxCalls) {
     onEvent?.({ type: 'model_start', call: llmCalls + 1 });
-    const reply = await complete(llm, session.messages, TOOL_SPECS, session.log, retrying ? llm.retryBody : undefined);
+    const reply = await complete(llm, session.messages, toolSpecs(session.disabled), session.log, retrying ? llm.retryBody : undefined);
     retrying = false;
     llmCalls++;
     reply.toolCalls.forEach((call, index) => { call.id ||= `call_${llmCalls}_${index}`; });
@@ -36,12 +36,12 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
         // and uses the configured retry fields, which can switch reasoning off for that one call.
         retrying = reply.finishReason === 'length';
         session.messages.push({ role: 'user', content: retrying
-          ? 'Your previous reply ran out of output space while you were still reasoning, so nothing was sent. Do not re-derive everything: take the next concrete step now as a tool call. A longer computation can go into a run_python script.'
+          ? 'Your previous reply ran out of output space while you were still reasoning, so nothing was sent. Do not re-derive everything: take the next concrete step now as a tool call. ' + (session.disabled.has('scripting') ? '' : 'A longer computation can go into a run_python script.')
           : 'Your reply was empty. Continue the task.' });
         continue;
       }
-      const check = checkAnswer(reply.content, session.queries, [...session.runs.keys()], session.sources);
-      if ((check.unbound.length || check.relabelled.length || check.unknownRunIds.length || check.unusedRunIds.length) && !evidenceRetry) {
+      const check = session.disabled.has('evidence') ? undefined : checkAnswer(reply.content, session.queries, [...session.runs.keys()], session.sources);
+      if (check && (check.unbound.length || check.relabelled.length || check.unknownRunIds.length || check.unusedRunIds.length) && !evidenceRetry) {
         evidenceRetry = true;
         session.messages.push({ role: 'user', content: 'Evidence check before your answer is accepted. '
           + (check.unbound.length ? `These quantities match no value returned by query_results: ${check.unbound.join(', ')}. ` : '')

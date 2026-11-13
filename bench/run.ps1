@@ -40,5 +40,7 @@ if ($YjkRoot) {
   $env:YJK_PATH = $YjkRoot; $env:YJKS_ROOT = $YjkRoot; $env:YJK_PYTHON_BIN = $YjkPython; $env:YJK_VERSION = $YjkVersion
   $env:YJK_WORK_DIR = Join-Path $caseOut 'native\yjk'; $env:YJK_TIMEOUT_S = '600'; $env:YJK_INVISIBLE = '1'
 }
-& node (Join-Path $Root 'node_modules\tsx\dist\cli.mjs') (Join-Path $Root 'src\cli.ts') $Case --out (Join-Path $caseOut 'session')
+$disableArgs = @()
+if ($env:SCLAW_DISABLE) { $disableArgs = @('--disable', $env:SCLAW_DISABLE) }
+& node (Join-Path $Root 'node_modules\tsx\dist\cli.mjs') (Join-Path $Root 'src\cli.ts') $Case --out (Join-Path $caseOut 'session') @disableArgs
 exit $LASTEXITCODE

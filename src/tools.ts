@@ -1,18 +1,17 @@
-// The six tools. Each returns compact JSON text; read_input may also return images.
+// The tools. Each returns compact JSON text; read_input may also return images.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { ToolSpec } from './llm.ts';
 import type { Session } from './session.ts';
 import { ENGINES, PY_DIR, SCRIPT_PYTHON, convert, readPath, readValue, runAnalysis, selectionsFor, validateModel, type Json, type Location, type Selection } from './engine.ts';
 import { loadTotals, supportConflicts, traceModel } from './evidence.ts';
 import { modelHash } from '../engine/ts/model-record.ts';
+import { readReference, referenceTopics } from './ablation.ts';
 
-const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../skills');
 const PAGE = 12_000;
 const MAX_OUTPUT = 16_000;
 // Analysis switches a task fixes; left unset, the engine applies its own defaults.
@@ -21,7 +20,8 @@ const SWITCHES = ['self_weight', 'p_delta', 'rigid_floor', 'rigid_offsets', 'con
 export interface ToolOutput { text: string; images?: string[] }
 type Handler = (args: Json, session: Session) => Promise<Json | ToolOutput>;
 
-const topics = () => readdirSync(SKILLS).filter(name => name.endsWith('.md')).map(name => name.slice(0, -3));
+// The prompt introduces conventions; keep the original tool description unchanged.
+const topics = () => referenceTopics(new Set(['conventions']));
 
 export const TOOL_SPECS: ToolSpec[] = [
   spec('read_input', 'Read an attached file by name (JSON and text are paged; images are shown to you). Use name "model" for the current model, or "model:v3" for a saved version.', {
@@ -71,6 +71,16 @@ export const TOOL_SPECS: ToolSpec[] = [
   }, ['code']),
 ];
 
+export function toolSpecs(disabled: ReadonlySet<string>): ToolSpec[] {
+  return TOOL_SPECS.filter(tool => !(tool.function.name === 'restore_model' && disabled.has('versions'))
+    && !(tool.function.name === 'run_python' && disabled.has('scripting'))).map(tool => {
+    let { description } = tool.function;
+    if (tool.function.name === 'read_input' && disabled.has('versions')) description = description.replace(', or "model:v3" for a saved version', '');
+    if (tool.function.name === 'write_model' && disabled.has('evidence')) description = description.replace(' Numbers that cannot be found in the inputs are reported; declare derived or assumed ones in `assumptions`.', '');
+    return { ...tool, function: { ...tool.function, description } };
+  });
+}
+
 function spec(name: string, description: string, properties: Json, required: string[]): ToolSpec {
   return { type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } };
 }
@@ -78,6 +88,7 @@ function spec(name: string, description: string, properties: Json, required: str
 const handlers: Record<string, Handler> = {
   async read_input({ name, offset = 0 }, session) {
     if (name === 'model' || String(name).startsWith('model:v')) {
+      if (name !== 'model' && session.disabled.has('versions')) throw new Error('Historical models are disabled');
       const version = name === 'model' ? session.model() : session.versions.find(item => `model:v${item.version}` === name);
       if (!version) throw new Error('No such model version yet');
       return page(`model:v${version.version}`, JSON.stringify(version.model), offset);
@@ -94,9 +105,8 @@ const handlers: Record<string, Handler> = {
     return page(file.name, file.kind === 'json' ? JSON.stringify(JSON.parse(raw)) : raw, offset);
   },
 
-  async read_reference({ topic }) {
-    if (!topics().includes(String(topic))) throw new Error(`Unknown topic. Topics: ${topics().join(', ')}`);
-    return { text: readFileSync(path.join(SKILLS, `${topic}.md`), 'utf8') };
+  async read_reference({ topic }, session) {
+    return { text: readReference(String(topic), session.disabled) };
   },
 
   async write_model({ model, patch, assumptions, note }, session) {
@@ -129,7 +139,7 @@ const handlers: Record<string, Handler> = {
       trace: { ...trace, untraced: trace.untraced.length }, supportConflicts: supports, sectionNotes, assumptions: session.assumptions });
     const unsetSwitches = SWITCHES.filter(key => typeof stored.analysis_control?.[key] !== 'boolean');
     const count = (key: string) => (stored[key] ?? []).length;
-    return {
+    const report: Json = {
       version: version.version, valid, errors: errors.slice(0, 15), modelHash: version.hash.slice(0, 16),
       stats: { nodes: count('nodes'), elements: count('elements'), materials: count('materials'), sections: count('sections'),
         loadCases: count('load_cases'), loadCombinations: count('load_combinations') },
@@ -140,9 +150,20 @@ const handlers: Record<string, Handler> = {
         untracedCount: trace.untraced.length, untraced: trace.untraced.slice(0, 30),
         ...(supports.length ? { supportConflicts: supports.slice(0, 10), note: 'These restraints differ from input rows for the same node. Fix them unless the task changed them.' } : {}) },
     };
+    if (session.disabled.has('hints')) {
+      for (const key of ['sectionNotes', 'analysisControlNote', 'loadTotals']) delete report[key];
+      delete report.evidence.supportConflicts;
+      delete report.evidence.note;
+    }
+    if (session.disabled.has('evidence')) {
+      for (const key of ['numbers', 'traced', 'declared', 'zero', 'untracedCount', 'untraced']) delete report.evidence[key];
+      if (!Object.keys(report.evidence).length) delete report.evidence;
+    }
+    return report;
   },
 
   async restore_model({ version }, session) {
+    if (session.disabled.has('versions')) throw new Error('Model restore is disabled');
     const target = session.versions.find(item => item.version === Number(version));
     if (!target) throw new Error(`No version ${version}; versions: ${session.versions.map(item => item.version).join(', ')}`);
     session.current = target.version;
@@ -214,6 +235,7 @@ const handlers: Record<string, Handler> = {
   },
 
   async run_python({ code, timeoutS = 600 }, session) {
+    if (session.disabled.has('scripting')) throw new Error('Python scripting is disabled');
     return runScript(String(code), Math.min(Math.max(Number(timeoutS) || 600, 1), 3600), session);
   },
 };
@@ -226,6 +248,7 @@ const scriptHandlers: Record<string, Handler> = {
     return { path: file.path };
   },
   async get_model({ version }, session) {
+    if (version !== undefined && session.disabled.has('versions')) throw new Error('Historical models are disabled');
     const found = version === undefined ? session.model() : session.versions.find(item => item.version === Number(version));
     if (!found) throw new Error('No such model version');
     return { version: found.version, valid: found.valid, model: found.model };

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { CallLog, type Message } from './llm.ts';
 import { Ledger, numbersInJson, numbersInText, recordsInJson, recordsInText, type Assumption, type InputRecord, type QueryRecord, type SourceNumber } from './evidence.ts';
 import type { Json } from './engine.ts';
+import { parseDisabled, renderPrompt } from './ablation.ts';
 
 export interface InputFile { name: string; path: string; sha256: string; bytes: number; kind: 'json' | 'text' | 'image' | 'binary' }
 export interface ModelVersion { version: number; model: Json; hash: string; valid: boolean; errors: string[]; note?: string }
@@ -29,11 +30,11 @@ export class Session {
   queries: QueryRecord[] = [];
   messages: Message[];
 
-  constructor(readonly dir: string, systemPrompt: string) {
+  constructor(readonly dir: string, systemPrompt: string, readonly disabled = new Set<string>()) {
     for (const sub of ['inputs', 'models', 'runs']) mkdirSync(path.join(dir, sub), { recursive: true });
     this.ledger = new Ledger(path.join(dir, 'ledger.jsonl'));
     this.log = new CallLog(path.join(dir, 'llm-calls.jsonl'));
-    this.messages = [{ role: 'system', content: systemPrompt }];
+    this.messages = [{ role: 'system', content: renderPrompt(systemPrompt, disabled) }];
   }
 
   /** Explicit web checkpoints leave CLI transcripts and benchmark artifacts unchanged. */
@@ -41,14 +42,14 @@ export class Session {
     const { files, sources, records, assumptions, versions, current, runs, queries, messages } = this;
     const file = path.join(this.dir, 'session.json');
     writeFileSync(`${file}.tmp`, JSON.stringify({ files: [...files], sources, records, assumptions,
-      versions, current, runs: [...runs], queries, messages }));
+      versions, current, runs: [...runs], queries, messages, disabled: [...this.disabled].sort() }));
     renameSync(`${file}.tmp`, file);
   }
 
   static open(dir: string): Session {
     const state = JSON.parse(readFileSync(path.join(dir, 'session.json'), 'utf8'));
     const session = new Session(dir, '');
-    Object.assign(session, state, { files: new Map(state.files), runs: new Map(state.runs) });
+    Object.assign(session, state, { files: new Map(state.files), runs: new Map(state.runs), disabled: parseDisabled(state.disabled ?? []) });
     // Resume the append-only writers without restarting their counters.
     const lines = (name: string): Json[] => existsSync(path.join(dir, name))
       ? readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
