@@ -25,50 +25,87 @@ A structural-engineering agent with one loop, seven tools and an automatic evide
 
 When the agent answers, every reported quantity is checked against the values `query_results` returned, and every run ID against the runs that exist. These checks are recorded, not enforced as gates. The only hard rule is that an invalid model cannot be solved.
 
-## Setup
+## Install and start
+
+With Node.js 22+ and npm:
 
 ```sh
-npm install
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r engine/python/agent-skills/analysis/runtime/requirements.txt
-npm run check && npm test
+npm install -g @structureclaw/structureclaw@latest
+sclaw doctor
+sclaw start
 ```
 
-## Running a task
-
-Put the model settings in `llm.local.json` (ignored by git):
-
-```json
-{ "baseUrl": "https://open.bigmodel.cn/api/paas/v4", "apiKey": "...", "model": "glm-5.3-flash",
-  "retryBody": { "thinking": { "type": "disabled" } } }
-```
-
-`retryBody` is optional: request fields for the one retry after a reply ran out of output while reasoning.
-
-Then run a case directory that holds `public/t1`, `public/t2`, …:
+Without Node.js, use the user-level bootstrap installer from this checkout:
 
 ```sh
-npm run task -- path/to/case --out runs/case
+bash scripts/install.sh
+# China mirrors:
+bash scripts/install.sh --cn
 ```
 
-The session directory holds `ledger.jsonl` (evidence), `llm-calls.jsonl` (every model call), `models/` (each model version), `runs/` (each analysis), `inputs/` (archived attachments) and `turns/*/answer.txt`.
+Windows PowerShell:
+
+```powershell
+.\scripts\install.ps1
+# China mirrors:
+.\scripts\install.ps1 -Cn
+```
+
+The installer reuses Node.js 22+ or downloads a user-local Node.js 24 with a
+SHA-256 check, installs the npm package, updates the user PATH and runs doctor.
+`doctor` installs uv if needed, prepares Python 3.12 and the analysis dependencies,
+and asks for the API base URL, model and API key. Key input is hidden and the
+configuration file has mode 600 on POSIX. Windows permissions follow the user's
+profile ACL. For unattended setup, point `SCLAW_LLM_CONFIG` at a private JSON file
+with `baseUrl`, `model`, `apiKey` (plus optional model request settings), or supply
+`SCLAW_LLM_BASE_URL`, `SCLAW_LLM_MODEL`, `SCLAW_LLM_API_KEY` through the environment.
+An existing web configuration always takes priority.
+
+Open **http://127.0.0.1:31415**, or the address printed by start. The service runs
+in the background and listens only on `127.0.0.1`. Use `sclaw start --port 32000`
+or `SCLAW_WEB_PORT` to change the port. Starting again prints the existing address.
+
+```sh
+sclaw status
+sclaw logs
+sclaw logs --follow
+sclaw stop
+sclaw run path/to/case                  # public/t1, public/t2, …
+sclaw run path/to/case --out path/to/output --max-calls 30
+sclaw help
+sclaw version
+```
+
+Use `sclaw_cn` for the same commands with the old npm and PyPI mirror defaults
+(npmmirror and Tsinghua). uv still uses Astral's installer; release and Python
+downloads use the ghfast GitHub proxy in cn mode. Explicit mirror environment
+variables take priority. No database or external infrastructure is required.
+
+Runtime files go under `~/.structureclaw/` (`SCLAW_DATA_DIR` overrides it):
+`.venv/`, downloaded `python/` and `uv/` when needed, `cache/uv/`,
+`web-data/llm.json`, conversations and attachments in `web-data/`, `server.pid`,
+`server.log`, and case outputs under `runs/`. The installation directory is never
+written at runtime. If a source checkout has no frontend build, start copies the
+frontend to the runtime directory and builds it there; npm packages include the
+built frontend. A packaged `run` also needs Git: the unchanged benchmark CLI reads
+Git metadata, so the launcher tracks the installed source in runtime `package.git`.
+Its `sutCommit` identifies that installed snapshot; source checkouts retain their
+original Git metadata.
+
+`SCLAW_WEB_DATA` can select another conversation directory; model settings always
+live at `<web-data>/llm.json`. Web settings edits apply to subsequent turns and
+survive restarts. The API returns whether the key is set, never the key itself.
+`SCLAW_PYTHON` and `SCLAW_SCRIPT_PYTHON` can override the two runtime interpreters.
+
+For development, run `npm ci`, `uv venv --python 3.12 .venv`,
+`uv pip install --python .venv/bin/python -r engine/python/agent-skills/analysis/runtime/requirements.txt`,
+and `npm ci --prefix frontend && npm run web:build`. Keep model settings in an
+ignored `llm.local.json`, then use `npm run web` (port 3000) or
+`npm run task -- path/to/case --out runs/case`. On Windows the interpreter is
+`.venv\Scripts\python.exe`. `npm pack` rebuilds the frontend automatically
+using the development dependencies installed above; it does not publish the package.
 
 ## Web workspace
-
-After the setup above, keep the same ignored `llm.local.json`, then run:
-
-```sh
-npm ci --prefix frontend && npm run web:build
-npm run web
-```
-
-Open **http://127.0.0.1:3000**. The Node HTTP server serves the exported Next.js
-frontend and the API on the same origin, listening only on `127.0.0.1`.
-`SCLAW_WEB_PORT` changes the port; `SCLAW_WEB_DATA` changes the default
-`web-data/` conversation directory. `SCLAW_LLM_CONFIG` selects another local
-configuration file. Model settings are read-only in the UI: only the model name
-and endpoint are returned, never the API key. Restart the service after editing
-settings.
 
 Conversations, selected attachments, tool progress, answers, model versions and
 analysis results persist on disk. A browser disconnect does not cancel a turn;

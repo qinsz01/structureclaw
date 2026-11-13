@@ -1,22 +1,43 @@
 {
-  "name": "structureclaw",
+  "name": "@structureclaw/structureclaw",
   "version": "2.0.0-dev",
-  "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "check": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
     "task": "tsx src/cli.ts",
     "web": "tsx src/server.ts",
-    "web:build": "npm --prefix frontend run build"
+    "web:build": "npm --prefix frontend run build",
+    "prepack": "npm run web:build"
   },
   "dependencies": {
-    "zod": "^4.3.6"
+    "zod": "^4.3.6",
+    "tsx": "^4.21.0"
   },
   "devDependencies": {
     "@types/node": "^25.6.0",
-    "tsx": "^4.21.0",
     "typescript": "^6.0.3"
-  }
+  },
+  "license": "MIT",
+  "bin": {
+    "sclaw": "bin/sclaw.js",
+    "sclaw_cn": "bin/sclaw_cn.js"
+  },
+  "files": [
+    "src/",
+    "engine/",
+    "skills/",
+    "frontend/out/",
+    "bin/",
+    "README.md",
+    "LICENSE",
+    "!engine/**/__tests__/**",
+    "!engine/**/regression/**",
+    "!engine/**/test_*.py",
+    "!**/__pycache__/**",
+    "!**/*.pyc"
+  ]
 }
