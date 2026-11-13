@@ -20,11 +20,11 @@ export function VisualizationToolbar({ snapshot, state, scaleRange, onChange, t,
     ...(controls.loads ? [{ key: 'showLoads' as const, label: 'visualizationShowLoads' as const }] : []),
     ...(controls.legend ? [{ key: 'showLegend' as const, label: 'visualizationLegend' as const }] : []),
   ]
-  const button = (active: boolean) => cn('rounded-full px-3 py-2 text-sm', viewerButtonClass(active))
+  const button = (active: boolean) => cn('rounded-full px-3 py-1 text-xs', viewerButtonClass(active))
   const modes = state.view === 'buckling' ? getBucklingModes(snapshot, activeCase) : []
-  return <div data-testid="visualization-toolbar" className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+  return <div data-testid="visualization-toolbar" className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-1.5">
     {onSelectCase && snapshot.cases.length > 1 && <select aria-label={t('visualizationCurrentCase')} value={snapshot.defaultCaseId}
-      className="rounded-full border border-border bg-background px-3 py-2 text-sm" onChange={event => onSelectCase(event.target.value)}>
+      className="rounded-full border border-border bg-background px-2 py-1 text-xs" onChange={event => onSelectCase(event.target.value)}>
       {snapshot.cases.map(item => <option key={item.id} value={item.id}>{item.id}</option>)}
     </select>}
     {modes.map((mode, index) => <button key={index} type="button" aria-pressed={state.mode === index}
@@ -33,7 +33,7 @@ export function VisualizationToolbar({ snapshot, state, scaleRange, onChange, t,
       aria-pressed={state.component === component} className={button(state.component === component)} onClick={() => onChange({ component })}>
       {forceMetricLabel(component, t)}
     </button>)}
-    {(controls.deformation || controls.diagram && hasOrdinates) && <label className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+    {(controls.deformation || controls.diagram && hasOrdinates) && <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span>{t(controls.diagram ? 'visualizationDiagramScale' : 'visualizationScale')}</span>
       <input className="accent-primary" type="range" min={controls.diagram ? 0.25 : scaleRange.min}
         max={controls.diagram ? 3 : scaleRange.max} step={controls.diagram ? 0.05 : scaleRange.step}

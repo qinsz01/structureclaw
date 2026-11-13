@@ -115,6 +115,8 @@ export function SceneNode({ entry, ctx }: { entry: VisualizationNode; ctx: Scene
         onPointerOut={() => setHoveredNodeId(null)}
         onPointerOver={() => setHoveredNodeId(entry.id)}
         position={finalPosition.toArray()}
+        // Members animate a mode shape while nodes stay put, so the spheres would float off them.
+        visible={view !== 'buckling'}
       >
         <sphereGeometry args={[selectedNodeId === entry.id ? 0.23 : 0.14, 20, 20]} />
         <meshStandardMaterial color={color} emissive={selectedNodeId === entry.id ? palette.highlight : palette.node} emissiveIntensity={selectedNodeId === entry.id ? 0.45 : 0} />

@@ -5,7 +5,7 @@ export interface Turn { id: string; text: string; attachments: Attachment[]; sta
 export interface Conversation extends ConversationSummary { turns: Turn[]; attachments: Attachment[] }
 export interface ModelVersion { version: number; hash: string; valid: boolean; errors: string[]; model: Record<string, unknown> }
 export interface Run { runId: string; modelVersion: number; success: boolean; executionStatus: string; selectedResultKey: string;
-  request: { model: Record<string, unknown> }; results: Record<string, { success: boolean; message?: string; data?: Record<string, unknown> }>;
+  request: { model: Record<string, unknown>; type?: string; parameters?: { analysisType?: string } }; results: Record<string, { success: boolean; message?: string; data?: Record<string, unknown> }>;
   [key: string]: unknown }
 export interface Settings { model: string; baseUrl: string; hasApiKey: boolean; dataDir: string }
 export interface Workspace { model: { current: ModelVersion | null; versions: Omit<ModelVersion, 'model'>[] }; results: { runs: Run[]; queries: { id?: string; value: number; unit: string; runId: string; component: string; location: unknown; selection: unknown }[]; sources: unknown[]; records: unknown[]; assumptions: unknown[]; ledger: unknown[] } }

@@ -3,7 +3,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Copy, Focus, Maximize2, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import type { MessageKey } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { getVisualizationViewLabelKey } from './extensions'
@@ -31,6 +30,7 @@ type VisualizationModalShellProps = {
 
 const CAMERA_LABELS: Record<CameraPreset, MessageKey> = { front: 'visualizationCameraFront', side: 'visualizationCameraSide', top: 'visualizationCameraTop', iso: 'visualizationCameraIso' }
 const CAMERA_OPTIONS: CameraPreset[] = ['front', 'side', 'top', 'iso']
+const small = (active = false) => cn('inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs', viewerButtonClass(active))
 
 export function VisualizationModalShell({
   embedded = false,
@@ -152,95 +152,50 @@ export function VisualizationModalShell({
           role={inline ? 'region' : 'dialog'}
         >
           <div className="pointer-events-none absolute inset-0 bg-background dark:bg-background" />
-          <div className={cn('relative flex justify-between gap-3 border-b border-border/70', inline ? 'flex-wrap items-center px-3 py-2' : 'items-start px-5 py-4')}>
-            {/* Inline, the heading collapses to one line so the scene keeps the height. */}
-            <div className={cn('min-w-0', inline && 'flex flex-wrap items-center gap-x-3 [&>*]:mt-0')}>
-              <p className={cn('text-xs uppercase tracking-[0.24em] text-primary', inline && 'hidden')}>{t('visualizationTitle')}</p>
-              <h2 className={cn('mt-1 font-semibold text-foreground', inline ? 'text-base' : 'text-2xl')}>{title}</h2>
-              {snapshot?.runId && <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <button type="button" title={snapshot.runId} aria-label={t('visualizationCopyRunId')} data-testid="visualization-copy-run-id"
-                  className={cn('inline-flex items-center gap-1.5 rounded-md px-2 py-1', viewerButtonClass())}
-                  onClick={async () => {
-                    try { await navigator.clipboard.writeText(snapshot.runId!); setCopyStatus('copied') }
-                    catch { setCopyStatus('failed') }
-                  }}>
-                  {t('visualizationRun')} · {snapshot.runId.slice(0, 8)} <Copy className="h-3 w-3" />
-                </button>
-                {copyStatus && <span role="status" data-testid="visualization-run-copy-status">{t(copyStatus === 'copied' ? 'visualizationRunIdCopied' : 'visualizationRunIdCopyFailed')}</span>}
-              </div>}
-              {snapshot ? (
-                <div className="mt-2 space-y-2 text-sm text-muted-foreground">
-                  <p>
-                    {snapshot.dimension}D · {snapshot.nodes.length} {t('analysisOverviewCountsNodes').toLowerCase()} · {snapshot.elements.length} {t('analysisOverviewCountsElements').toLowerCase()}
-                  </p>
-                  <div className={cn('flex flex-wrap items-center gap-2', inline && 'hidden')}>
-                    <span className="rounded-full border border-border/70 bg-background/70 px-2.5 py-1 text-xs">
-                      {t('visualizationStatusCurrentSource')}: {snapshot.source === 'model' ? t('visualizationSourceModel') : t('visualizationSourceResult')}
-                    </span>
-                    {snapshot.statusMessage ? (
-                      <span className="rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-foreground">
-                        {snapshot.statusMessage}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                className={cn('rounded-full', viewerButtonClass())}
-                onClick={onResetView}
-                type="button"
-                variant="outline"
-              >
-                <Focus className="h-4 w-4" />
-                {t('visualizationResetView')}
-              </Button>
-              <Button
-                ref={closeButtonRef}
-                className={cn('rounded-full', viewerButtonClass())}
-                onClick={inline ? () => onFullscreenChange?.(true) : onClose}
-                type="button"
-                variant="outline"
-              >
-                {inline ? <Maximize2 className="h-4 w-4" /> : <X className="h-4 w-4" />}
-                {t(inline ? 'visualizationFullscreen' : 'visualizationClose')}
-              </Button>
-            </div>
-          </div>
-
-          <div className={cn('relative flex gap-2 border-b border-border/70', inline ? 'flex-wrap items-center gap-x-4 px-3 py-2' : 'flex-col px-5 py-4')}>
-            <div className="flex flex-wrap items-center gap-2">
-              {availableViews.length === 1 ? <span className="rounded-full border border-border bg-background px-4 py-2 text-sm text-foreground">{t(getVisualizationViewLabelKey(availableViews[0]))}</span> : availableViews.map((view) => (
-                <button
-                  key={view}
-                  className={cn(
-                    'rounded-full px-4 py-2 text-sm', viewerButtonClass(selectedView === view)
-                  )}
-                  aria-pressed={selectedView === view}
-                  onClick={() => onViewChange(view)}
-                  type="button"
-                >
-                  {t(getVisualizationViewLabelKey(view))}
-                </button>
-              ))}
-            </div>
-            {snapshot?.dimension === 3 && <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{t('visualizationCamera')}</span>
+          {/* One compact row of controls leaves the height to the scene; inline, the source selector names the run. */}
+          <div className={cn('relative flex flex-wrap items-center gap-1.5 border-b border-border/70', inline ? 'px-3 py-1.5' : 'px-4 py-2')}>
+            {!inline && <div className="mr-2 flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <h2 className="text-base font-semibold text-foreground">{title}</h2>
+              {snapshot?.runId && <button type="button" title={snapshot.runId} aria-label={t('visualizationCopyRunId')} data-testid="visualization-copy-run-id"
+                className={cn('inline-flex items-center gap-1.5 rounded-md px-2 py-0.5', viewerButtonClass())}
+                onClick={async () => {
+                  try { await navigator.clipboard.writeText(snapshot.runId!); setCopyStatus('copied') }
+                  catch { setCopyStatus('failed') }
+                }}>
+                {t('visualizationRun')} · {snapshot.runId.slice(0, 8)} <Copy className="h-3 w-3" />
+              </button>}
+              {copyStatus && <span role="status" data-testid="visualization-run-copy-status">{t(copyStatus === 'copied' ? 'visualizationRunIdCopied' : 'visualizationRunIdCopyFailed')}</span>}
+              {snapshot && <span>
+                {snapshot.dimension}D · {snapshot.nodes.length} {t('analysisOverviewCountsNodes').toLowerCase()} · {snapshot.elements.length} {t('analysisOverviewCountsElements').toLowerCase()}
+              </span>}
+              {snapshot && <span className="rounded-full border border-border/70 bg-background/70 px-2 py-0.5">
+                {t('visualizationStatusCurrentSource')}: {snapshot.source === 'model' ? t('visualizationSourceModel') : t('visualizationSourceResult')}
+              </span>}
+              {snapshot?.statusMessage ? <span className="rounded-full border border-accent/40 bg-accent/10 px-2 py-0.5 text-foreground">{snapshot.statusMessage}</span> : null}
+            </div>}
+            {availableViews.length === 1 ? <span className={small()}>{t(getVisualizationViewLabelKey(availableViews[0]))}</span> : availableViews.map((view) => (
+              <button key={view} className={small(selectedView === view)} aria-pressed={selectedView === view} onClick={() => onViewChange(view)} type="button">
+                {t(getVisualizationViewLabelKey(view))}
+              </button>
+            ))}
+            {snapshot?.dimension === 3 && <>
+              <span className="ml-2 text-xs text-muted-foreground">{t('visualizationCamera')}</span>
               {CAMERA_OPTIONS.map((preset) => (
-                <button
-                  key={preset}
-                  className={cn(
-                    'rounded-full px-3 py-1.5 text-xs font-medium', viewerButtonClass(selectedCamera === preset)
-                  )}
-                  aria-pressed={selectedCamera === preset}
-                  onClick={() => onCameraChange(preset)}
-                  type="button"
-                >
+                <button key={preset} className={small(selectedCamera === preset)} aria-pressed={selectedCamera === preset} onClick={() => onCameraChange(preset)} type="button">
                   {t(CAMERA_LABELS[preset])}
                 </button>
               ))}
-            </div>}
+            </>}
+            <div className="ml-auto flex items-center gap-1.5">
+              <button className={small()} onClick={onResetView} type="button">
+                <Focus className="h-3.5 w-3.5" />
+                {t('visualizationResetView')}
+              </button>
+              <button ref={closeButtonRef} className={small()} onClick={inline ? () => onFullscreenChange?.(true) : onClose} type="button">
+                {inline ? <Maximize2 className="h-3.5 w-3.5" /> : <X className="h-3.5 w-3.5" />}
+                {t(inline ? 'visualizationFullscreen' : 'visualizationClose')}
+              </button>
+            </div>
           </div>
 
           <div className={cn('relative flex min-h-0 flex-1 flex-col overflow-y-auto', !inline && 'xl:flex-row xl:overflow-hidden')}>
@@ -253,12 +208,10 @@ export function VisualizationModalShell({
             </aside>
           </div>
 
-          <div className="relative border-t border-border/70 px-5 py-3 text-xs text-muted-foreground">
-            <div className="flex items-center gap-2">
-              <Maximize2 className="h-3.5 w-3.5" />
-              <span>{t('visualizationDoubleClickHint')}</span>
-            </div>
-          </div>
+          {!inline && <div className="relative flex items-center gap-2 border-t border-border/70 px-4 py-2 text-xs text-muted-foreground">
+            <Maximize2 className="h-3.5 w-3.5" />
+            <span>{t('visualizationDoubleClickHint')}</span>
+          </div>}
         </div>
       </div>
     </div>,

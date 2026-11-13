@@ -8,6 +8,12 @@ import type { Workspace } from '@/lib/web-api'
 
 const StructuralViewer = dynamic(() => import('@/components/visualization/structural-viewer').then(module => module.StructuralViewer), { ssr: false, loading: () => <p>…</p> })
 
+/** Names a run by its analysis so a modal run can be told from a static one. */
+function runKind(run: Workspace['results']['runs'][number], t: (key: 'runStatic' | 'runModal') => string) {
+  const kind = run.request.parameters?.analysisType ?? run.request.type
+  return kind === 'static' ? t('runStatic') : kind === 'modal' ? t('runModal') : kind ?? ''
+}
+
 function numericFields(value: unknown, prefix = ''): [string, number][] {
   if (!value || typeof value !== 'object') return []
   return Object.entries(value).flatMap(([key, item]): [string, number][] => typeof item === 'number'
@@ -50,13 +56,13 @@ export function AnalysisTabContent({ workspace, runId, onRunChange, selection, o
     <div className="flex flex-wrap gap-3 text-sm [&_select]:ml-2 [&_select]:rounded-lg [&_select]:border [&_select]:bg-background [&_select]:p-2">
       <label>{t('resultSource')}<select aria-label={t('resultSource')} value={runId} onChange={event => { onRunChange(event.target.value); onSelectionChange('') }}>
         <option value="">{t('currentModel')}</option>
-        {workspace?.results.runs.map(item => <option key={item.runId} value={item.runId}>v{item.modelVersion} · {item.runId.slice(0, 8)} · {item.executionStatus}</option>)}
+        {workspace?.results.runs.map(item => <option key={item.runId} value={item.runId}>v{item.modelVersion} · {runKind(item, t)} · {item.runId.slice(0, 8)}{item.executionStatus === 'completed' ? '' : ` · ${item.executionStatus}`}</option>)}
       </select></label>
       {run && !snapshot && <label>{t('resultCase')}<select aria-label={t('resultCase')} value={key} onChange={event => onSelectionChange(event.target.value)}>
         {Object.keys(run.results).map(item => <option key={item}>{item}</option>)}
       </select></label>}
     </div>
-    {snapshot ? <div className="h-[min(78vh,860px)] min-h-[560px] overflow-hidden rounded-2xl border border-border/70" data-testid="model-view"><StructuralViewer embedded open snapshot={snapshot} locale={locale} t={t}
+    {snapshot ? <div className="h-[max(480px,calc(100vh-360px))] overflow-hidden rounded-2xl border border-border/70" data-testid="model-view"><StructuralViewer embedded open snapshot={snapshot} locale={locale} t={t}
       figureKey={run?.runId ?? 'model'} onSelectCase={run ? onSelectionChange : undefined} fullscreen={fullscreen} onFullscreenChange={onFullscreenChange} onClose={() => onFullscreenChange(false)} /></div>
       : <div className="rounded-2xl border border-dashed border-border/70 p-6 text-sm text-muted-foreground">{t(current ? 'modelUnavailable' : 'analysisPanelIdleBody')}</div>}
     {run && <div className="space-y-4" data-testid="analysis-results">

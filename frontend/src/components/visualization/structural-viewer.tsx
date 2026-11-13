@@ -509,7 +509,7 @@ export function StructuralViewer({
       {snapshot && activeCase ? (
         <div className="flex h-full min-h-0 flex-col">
           <VisualizationToolbar snapshot={caseSnapshot || snapshot} state={state} scaleRange={deformationScaleRange} onChange={patch} t={t} onSelectCase={onSelectCase}>
-            <button className={cn('rounded-full px-3 py-2 text-sm', viewerButtonClass())}
+            <button className={cn('rounded-full px-3 py-1 text-xs', viewerButtonClass())}
               disabled={isExporting} type="button" onClick={() => {
                 setIsExporting(true)
                 exportRef.current?.exportPng(snapshot.title.replace(/[^a-z0-9_-]/gi, '_'), 2, () => setIsExporting(false))
