@@ -23,10 +23,12 @@ const maxCalls = Number(values['max-calls'] ?? 30);
 const prompt = readFileSync(path.join(ROOT, 'src/prompt.md'), 'utf8');
 const session = new Session(out, prompt);
 // What produced this session (never the API key), so a collection can state its execution specification.
+// An installed package has no Git checkout, so its commit is unknown.
+const fromGit = existsSync(path.join(ROOT, '.git'));
 const git = (...args: string[]) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 writeFileSync(path.join(out, 'settings.json'), JSON.stringify({
-  sutCommit: git('rev-parse', 'HEAD'), sutDirty: git('status', '--porcelain', '--untracked-files=no') !== '',
+  sutCommit: fromGit ? git('rev-parse', 'HEAD') : null, sutDirty: fromGit ? git('status', '--porcelain', '--untracked-files=no') !== '' : null,
   model: llm.model, endpointHost: new URL(llm.baseUrl).host, maxTokens: llm.maxTokens ?? null, extraBody: llm.extraBody ?? null, maxCallsPerTurn: maxCalls,
   promptSha256: sha(prompt), skillsSha256: sha(readdirSync(path.join(ROOT, 'skills')).sort().map(name => readFileSync(path.join(ROOT, 'skills', name), 'utf8')).join('\n')),
   startedAt: new Date().toISOString(),

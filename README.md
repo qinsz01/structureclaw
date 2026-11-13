@@ -87,10 +87,7 @@ Runtime files go under `~/.structureclaw/` (`SCLAW_DATA_DIR` overrides it):
 `server.log`, and case outputs under `runs/`. The installation directory is never
 written at runtime. If a source checkout has no frontend build, start copies the
 frontend to the runtime directory and builds it there; npm packages include the
-built frontend. A packaged `run` also needs Git: the unchanged benchmark CLI reads
-Git metadata, so the launcher tracks the installed source in runtime `package.git`.
-Its `sutCommit` identifies that installed snapshot; source checkouts retain their
-original Git metadata.
+built frontend. Outside a Git checkout, `run` records `sutCommit` as null.
 
 `SCLAW_WEB_DATA` can select another conversation directory; model settings always
 live at `<web-data>/llm.json`. Web settings edits apply to subsequent turns and

@@ -92,7 +92,6 @@ async function doctor(r) {
   run(r.python, ['-c', 'import sys, openseespy.opensees as ops; print("Python " + sys.version.split()[0] + "; OpenSees " + ops.version())'], r);
   await configure(r);
   if (spawnSync('pdftotext', ['-v'], { env: r.env, windowsHide: true }).status !== 0) console.log('提示：未找到 pdftotext；PDF 文本提取需要安装 Poppler。');
-  if (spawnSync('git', ['--version'], { env: r.env, windowsHide: true }).status !== 0) console.log('提示：sclaw run 需要 Git。');
   console.log(`Doctor OK: ${r.dir}`);
 }
 function record(r) {
@@ -173,16 +172,6 @@ function task(r, args) {
   const input = path.resolve(positionals[0]);
   const output = path.resolve(values.out || path.join(r.dir, 'runs', `${path.basename(input)}-${new Date().toISOString().replace(/[:.]/g, '-')}`));
   if (!configured(r)) throw new Error('Run sclaw doctor first.');
-  if (!existsSync(path.join(ROOT, '.git'))) {
-    // The unchanged benchmark CLI needs Git. Track the installed source in runtime storage.
-    r.env.GIT_DIR = path.join(r.dir, 'package.git'); r.env.GIT_WORK_TREE = ROOT;
-    if (!existsSync(path.join(r.env.GIT_DIR, 'HEAD'))) run('git', ['init', '--bare', r.env.GIT_DIR], r, { stdio: 'pipe', cwd: ROOT, env: { ...r.env, GIT_WORK_TREE: undefined } });
-    run('git', ['add', 'src', 'engine', 'skills', 'package.json'], r, { stdio: 'pipe', cwd: ROOT });
-    const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { env: r.env, cwd: ROOT });
-    const dirty = spawnSync('git', ['diff', '--cached', '--quiet'], { env: r.env, cwd: ROOT });
-    if (head.status !== 0 || dirty.status !== 0) run('git', ['-c', 'user.name=StructureClaw', '-c', 'user.email=local@structureclaw.invalid',
-      '-c', 'core.hooksPath=', 'commit', '--no-gpg-sign', '-m', `Installed StructureClaw ${pkg.version}`], r, { stdio: 'pipe', cwd: ROOT });
-  }
   const child = spawnSync(process.execPath, ['--import', 'tsx', path.join(ROOT, 'src/cli.ts'), input, '--out', output,
     ...(values['max-calls'] ? ['--max-calls', values['max-calls']] : [])], { cwd: ROOT, env: r.env, stdio: 'inherit', windowsHide: true });
   process.exitCode = child.status ?? 1;

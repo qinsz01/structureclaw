@@ -69,8 +69,8 @@ test('sclaw doctor imports private settings without leaking secrets; saved web s
 });
 
 
-test('packaged run forwards runtime settings and creates Git metadata outside the package', t => {
-  if (process.platform === 'win32' || spawnSync('git', ['--version']).status !== 0) { t.skip('Needs POSIX symlinks and Git'); return; }
+test('packaged run forwards runtime settings and writes nothing into the package', t => {
+  if (process.platform === 'win32') { t.skip('Needs POSIX symlinks'); return; }
   const dir = mkdtempSync(path.join(tmpdir(), 'sclaw-package-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const installed = path.join(dir, 'package'); const data = path.join(dir, 'data');
@@ -93,5 +93,5 @@ test('packaged run forwards runtime settings and creates Git metadata outside th
   assert.ok(observed.args[2].startsWith(path.join(data, 'runs') + path.sep));
   assert.equal(observed.python, 'analysis-python'); assert.equal(observed.scriptPython, 'script-python');
   assert.equal(observed.config, path.join(data, 'web-data/llm.json')); assert.equal(observed.web, path.join(data, 'web-data'));
-  assert.ok(existsSync(path.join(data, 'package.git/HEAD'))); assert.equal(existsSync(path.join(installed, '.git')), false);
+  assert.equal(existsSync(path.join(installed, '.git')), false);
 });
