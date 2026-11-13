@@ -1,13 +1,14 @@
 export interface ConversationSummary { id: string; title: string; createdAt: string; updatedAt: string; busy: boolean }
 export interface Attachment { id: string; name: string; bytes: number; inputName: string; warning?: string }
-export type Progress = { type: 'model_start'; call: number } | { type: 'tool_start' | 'tool_end'; name: string; callId: string }
+export type Progress = { type: 'model_start'; call: number } | { type: 'tool_start' | 'tool_end'; name: string; callId: string; args?: unknown; output?: unknown }
 export interface Turn { id: string; text: string; attachments: Attachment[]; status: 'running' | 'completed' | 'failed'; events: Progress[]; answer?: string; error?: string }
 export interface Conversation extends ConversationSummary { turns: Turn[]; attachments: Attachment[] }
 export interface ModelVersion { version: number; hash: string; valid: boolean; errors: string[]; model: Record<string, unknown> }
 export interface Run { runId: string; modelVersion: number; success: boolean; executionStatus: string; selectedResultKey: string;
   request: { model: Record<string, unknown> }; results: Record<string, { success: boolean; message?: string; data?: Record<string, unknown> }>;
   [key: string]: unknown }
-export interface Workspace { model: { current: ModelVersion | null }; results: { runs: Run[]; queries: { id?: string; value: number; unit: string; runId: string }[] } }
+export interface Settings { model: string; baseUrl: string; hasApiKey: boolean; dataDir: string }
+export interface Workspace { model: { current: ModelVersion | null; versions: Omit<ModelVersion, 'model'>[] }; results: { runs: Run[]; queries: { id?: string; value: number; unit: string; runId: string; component: string; location: unknown; selection: unknown }[]; sources: unknown[]; records: unknown[]; assumptions: unknown[]; ledger: unknown[] } }
 
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
