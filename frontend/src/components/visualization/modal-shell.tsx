@@ -199,7 +199,8 @@ export function VisualizationModalShell({
           </div>
 
           <div className={cn('relative flex min-h-0 flex-1 flex-col overflow-y-auto', !inline && 'xl:flex-row xl:overflow-hidden')}>
-            <div className={cn('flex-1', inline ? 'min-h-[380px]' : 'min-h-[420px] xl:min-h-0')}>{children}</div>
+            {/* min-w-0: beside the details panel the canvas must shrink with the window, not keep its last width. */}
+            <div className={cn('min-w-0 flex-1', inline ? 'min-h-[380px]' : 'min-h-[420px] xl:min-h-0')}>{children}</div>
             <aside className={cn('shrink-0 overflow-y-auto border-t border-border/70 bg-background/50', !inline && 'p-4 xl:w-[280px] xl:border-l xl:border-t-0')}>
               <details open={!inline || detailsOpen} onToggle={event => { if (inline) setDetailsOpen(event.currentTarget.open) }}>
                 <summary className={inline ? 'cursor-pointer px-4 py-3 text-sm text-foreground' : 'hidden'}>{t('visualizationObjectDetails')}</summary>
