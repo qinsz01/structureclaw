@@ -7,6 +7,7 @@ import type { Session } from './session.ts';
 
 export interface TurnResult { answer: string; check: AnswerCheck; llmCalls: number; toolCalls: number; budgetExhausted: boolean }
 export type TurnEvent = { type: 'model_start'; call: number }
+  | { type: 'thought'; call: number; reasoning: string; text: string }
   | { type: 'tool_start' | 'tool_end'; name: string; callId: string };
 
 const CONTEXT_CHARS = 400_000;
@@ -25,6 +26,9 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
     llmCalls++;
     reply.toolCalls.forEach((call, index) => { call.id ||= `call_${llmCalls}_${index}`; });
     session.messages.push({ role: 'assistant', content: reply.content || null, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls } : {}) });
+    // Text beside tool calls is a working note; text without them is the answer, shown on its own.
+    const note = reply.toolCalls.length ? reply.content : '';
+    if (reply.reasoning || note) onEvent?.({ type: 'thought', call: llmCalls, reasoning: reply.reasoning, text: note });
 
     if (!reply.toolCalls.length) {
       if (reply.finishReason === 'length' || !reply.content.trim()) {
@@ -70,6 +74,7 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
   onEvent?.({ type: 'model_start', call: llmCalls + 1 });
   const reply = await complete(llm, session.messages, [], session.log);
   session.messages.push({ role: 'assistant', content: reply.content });
+  if (reply.reasoning) onEvent?.({ type: 'thought', call: llmCalls + 1, reasoning: reply.reasoning, text: '' });
   return finish(session, reply.content, llmCalls + 1, toolCalls, true);
 }
 

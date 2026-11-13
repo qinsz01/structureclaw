@@ -39,3 +39,26 @@ test('an optional progress observer leaves the agent behavior unchanged', async 
     { type: 'tool_end', name: 'read_reference', callId: 'read-note' }, { type: 'model_start', call: 2 },
   ]);
 });
+
+test('reasoning and notes beside tool calls are reported, the answer text is not', async t => {
+  const provider = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const tool = JSON.parse(body).messages.at(-1).role === 'user';
+    const delta = tool ? { reasoning_content: 'Need the results note.', content: 'Reading the note first.', tool_calls: [{ index: 0, id: 'read-note', type: 'function',
+      function: { name: 'read_reference', arguments: JSON.stringify({ topic: 'results' }) } }] } : { reasoning: 'Enough to answer.', content: 'Ready.' };
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.end(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: tool ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>(resolve => provider.close(() => resolve())));
+  const dir = mkdtempSync(path.join(tmpdir(), 'sclaw-thought-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const llm = { baseUrl: `http://127.0.0.1:${(provider.address() as { port: number }).port}`, apiKey: 'fake', model: 'fake' };
+  const events: TurnEvent[] = [];
+  await runTurn(new Session(dir, 'Test prompt'), llm, 'Read a reference.', 30, event => events.push(event));
+  assert.deepEqual(events.filter(event => event.type === 'thought'), [
+    { type: 'thought', call: 1, reasoning: 'Need the results note.', text: 'Reading the note first.' },
+    { type: 'thought', call: 2, reasoning: 'Enough to answer.', text: '' },
+  ]);
+});

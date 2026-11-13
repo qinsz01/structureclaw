@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { ToolCallCard } from '@/components/chat/tool-call-card'
+import { ThoughtCard, ToolCallCard } from '@/components/chat/tool-call-card'
 import { t } from '@/lib/i18n'
 
 describe('kernel tool cards', () => {
@@ -22,5 +22,16 @@ describe('kernel tool cards', () => {
     rerender(<ToolCallCard event={event} failed t={t} />)
     expect(screen.getByText('Error')).toBeVisible()
     expect(screen.queryByText('Completed')).not.toBeInTheDocument()
+  })
+})
+
+describe('thought cards', () => {
+  it('fold the reasoning under a one-line preview of the note', () => {
+    render(<ThoughtCard event={{ type: 'thought', call: 1, reasoning: 'The tip load governs.', text: 'Checking the cantilever first.' }} t={t} />)
+    expect(screen.getByText('Thinking')).toBeVisible()
+    expect(screen.getByText('Checking the cantilever first.')).toBeVisible()
+    expect(screen.queryByText('The tip load governs.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Thinking/ }))
+    expect(screen.getByText('The tip load governs.')).toBeVisible()
   })
 })

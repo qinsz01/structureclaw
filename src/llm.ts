@@ -122,7 +122,9 @@ function absorb(out: Completion, event: any) {
   if (!choice) return;
   const delta = choice.delta ?? {};
   if (typeof delta.content === 'string') out.content += delta.content;
-  if (typeof delta.reasoning_content === 'string') out.reasoning += delta.reasoning_content;
+  // DeepSeek and Qwen stream reasoning_content; OpenRouter and vLLM stream reasoning.
+  const reasoning = delta.reasoning_content ?? delta.reasoning;
+  if (typeof reasoning === 'string') out.reasoning += reasoning;
   for (const part of delta.tool_calls ?? []) {
     const index = part.index ?? out.toolCalls.length;
     const call = out.toolCalls[index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } };
