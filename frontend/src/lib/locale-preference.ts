@@ -32,4 +32,3 @@ export function readLocaleCookieFromDocument(): AppLocale | null {
   }
   return normalizeLocale(decodeURIComponent(part.slice(prefix.length)))
 }
-

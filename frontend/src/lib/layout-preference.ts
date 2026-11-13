@@ -42,4 +42,3 @@ export function saveConsoleUiPreferences(preferences: ConsoleUiPreferences) {
     return
   }
 }
-

@@ -70,5 +70,5 @@ reports or generated document URLs. Raw run results remain inspectable.
 
 Source-size comparison (all text lines under `frontend/src`, including blank
 lines, excluding tests, dependencies and generated files): 6,623 before this
-restoration; 7,593 after. This is about 61% below the brief's 19,400-line legacy
+restoration; 7,591 after. This is about 61% below the brief's 19,400-line legacy
 baseline (the supplied legacy checkout measures 19,624 with this same method).
