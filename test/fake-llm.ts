@@ -4,13 +4,14 @@ import type { Message } from '../src/llm.ts';
 import { cantilever } from './fixtures.ts';
 
 export const TEST_KEY = 'fake-key-for-web-tests';
-export function createFakeLlm(beforeReply?: (messages: Message[]) => Promise<void>) {
+export function createFakeLlm(beforeReply?: (messages: Message[], body: Record<string, unknown>, authorization: string | undefined) => Promise<void>) {
   return createServer(async (request, response) => {
     try {
       let body = '';
       for await (const chunk of request) body += chunk;
-      const { messages } = JSON.parse(body) as { messages: Message[] };
-      await beforeReply?.(messages);
+      const payload = JSON.parse(body);
+      const messages = payload.messages as Message[];
+      await beforeReply?.(messages, payload, request.headers.authorization);
       const last = messages.at(-1)!;
       const text = typeof last.content === 'string' ? last.content : '';
       if (text.includes('fail-provider')) {

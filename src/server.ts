@@ -1,7 +1,7 @@
 // Local HTTP adapter. The agent owns reasoning, models and analysis; this layer owns web I/O.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,9 +13,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ID = /^[a-f0-9-]{36}$/;
 const MAX_UPLOAD = 20 * 1024 * 1024;
 interface Attachment { id: string; name: string; bytes: number; inputName: string; textName?: string; warning?: string }
-interface WebTurn { id: string; text: string; attachments: Attachment[]; status: 'running' | 'completed' | 'failed'; events: TurnEvent[]; answer?: string; error?: string }
+type WebEvent = TurnEvent & { args?: unknown; output?: unknown };
+interface WebTurn { id: string; text: string; attachments: Attachment[]; status: 'running' | 'completed' | 'failed'; events: WebEvent[]; answer?: string; error?: string }
 interface Conversation { id: string; title: string; createdAt: string; updatedAt: string; attachments: Attachment[]; turns: WebTurn[] }
-export interface ServerOptions { llm: LlmConfig; dataDir?: string; staticDir?: string; systemPrompt?: string }
+export interface ServerOptions { llm?: LlmConfig; llmConfigPath?: string; dataDir?: string; staticDir?: string; systemPrompt?: string }
 class RequestError extends Error { constructor(readonly status: number, message: string) { super(message); } }
 
 function save(file: string, value: unknown) {
@@ -52,12 +53,24 @@ export function createWebServer(options: ServerOptions) {
   const staticDir = path.resolve(options.staticDir ?? path.join(ROOT, 'frontend/out'));
   const prompt = options.systemPrompt ?? readFileSync(path.join(ROOT, 'src/prompt.md'), 'utf8');
   mkdirSync(dataDir, { recursive: true });
+  const settingsFile = path.join(dataDir, 'llm.json');
+  let llm: LlmConfig = existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, 'utf8'))
+    : options.llm ?? JSON.parse(readFileSync(options.llmConfigPath ?? process.env.SCLAW_LLM_CONFIG ?? path.join(ROOT, 'llm.local.json'), 'utf8'));
+  if (existsSync(settingsFile)) chmodSync(settingsFile, 0o600);
+  const secrets = new Set([llm.apiKey, options.llm?.apiKey].filter((key): key is string => Boolean(key)));
+  const settingsView = () => {
+    const endpoint = new URL(llm.baseUrl);
+    endpoint.username = ''; endpoint.password = ''; endpoint.search = ''; endpoint.hash = '';
+    return { model: llm.model, baseUrl: endpoint.toString().replace(/\/$/, ''), hasApiKey: Boolean(llm.apiKey), dataDir };
+  };
   const sessions = new Map<string, Session>();
   const busy = new Set<string>();
   const dir = (id: string) => path.join(dataDir, id);
   const metaFile = (id: string) => path.join(dir(id), 'web.json');
-  const encode = (value: unknown) => JSON.stringify(value, (_key, item) =>
-    typeof item === 'string' && options.llm.apiKey ? item.replaceAll(options.llm.apiKey, '[redacted]') : item);
+  const encode = (value: unknown) => JSON.stringify(value, (_key, item) => {
+    if (typeof item === 'string') for (const secret of secrets) item = item.replaceAll(secret, '[redacted]');
+    return item;
+  });
   const json = (response: ServerResponse, status: number, value: unknown) => {
     response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     response.end(encode(value));
@@ -98,10 +111,31 @@ export function createWebServer(options: ServerOptions) {
       const url = new URL(request.url ?? '/', `http://${host}`);
       const parts = url.pathname.split('/').filter(Boolean);
       const method = request.method;
-      if (url.pathname === '/api/settings' && method === 'GET') {
-        const endpoint = new URL(options.llm.baseUrl);
-        endpoint.username = ''; endpoint.password = ''; endpoint.search = ''; endpoint.hash = '';
-        return json(response, 200, { model: options.llm.model, baseUrl: endpoint.toString().replace(/\/$/, '') });
+      if (url.pathname === '/api/settings') {
+        if (method === 'GET') return json(response, 200, settingsView());
+        if (method === 'POST') {
+          const input = await jsonBody(request);
+          if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > 256
+            || typeof input.baseUrl !== 'string' || input.baseUrl.length > 2048
+            || (input.apiKey !== undefined && (typeof input.apiKey !== 'string' || input.apiKey.length > 8192))) {
+            throw new RequestError(400, 'Expected a model, base URL and optional API key');
+          }
+          let endpoint: URL;
+          try { endpoint = new URL(input.baseUrl); } catch { throw new RequestError(400, 'Invalid base URL'); }
+          if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+            throw new RequestError(400, 'Base URL must be HTTP(S), without credentials, query or fragment');
+          }
+          const previous = existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, 'utf8')) : llm;
+          const next: LlmConfig = { ...previous, model: input.model.trim(), baseUrl: endpoint.toString().replace(/\/$/, ''),
+            apiKey: typeof input.apiKey === 'string' && input.apiKey.trim() ? input.apiKey.trim() : previous.apiKey };
+          const temporary = `${settingsFile}.tmp`;
+          writeFileSync(temporary, JSON.stringify(next, null, 2), { mode: 0o600 });
+          chmodSync(temporary, 0o600);
+          renameSync(temporary, settingsFile);
+          llm = next;
+          if (llm.apiKey) secrets.add(llm.apiKey);
+          return json(response, 200, settingsView());
+        }
       }
       if (url.pathname === '/api/conversations') {
         if (method === 'GET') {
@@ -168,6 +202,7 @@ export function createWebServer(options: ServerOptions) {
           writable(id);
           const turn: WebTurn = { id: randomUUID(), text, attachments: attachments as Attachment[], status: 'running', events: [] };
           const session = sessionFor(id);
+          const turnLlm = llm;
           busy.add(id);
           let heartbeat: ReturnType<typeof setInterval> | undefined;
           try {
@@ -186,11 +221,21 @@ export function createWebServer(options: ServerOptions) {
             send('turn_start', { id: turn.id });
             const names = turn.attachments.flatMap(file => [file.inputName, ...(file.textName ? [file.textName] : [])]);
             const message = text + (names.length ? `\n\nAttached files for this turn: ${names.join(', ')}` : '');
-            const result = await runTurn(session, options.llm, message, 30, event => {
-              turn.events.push(event);
+            const result = await runTurn(session, turnLlm, message, 30, event => {
+              const webEvent: WebEvent = { ...event };
+              const last = session.messages.at(-1);
+              if (event.type === 'tool_start') {
+                const assistant = session.messages.slice().reverse().find(message => message.role === 'assistant');
+                const args = assistant?.role === 'assistant' ? assistant.tool_calls?.find(call => call.id === event.callId)?.function.arguments : undefined;
+                if (args) { try { webEvent.args = JSON.parse(args); } catch { webEvent.args = args; } }
+              }
+              if (event.type === 'tool_end' && last?.role === 'tool') {
+                try { webEvent.output = JSON.parse(last.content); } catch { webEvent.output = last.content; }
+              }
+              turn.events.push(webEvent);
               if (event.type === 'model_start') session.saveState();
               save(metaFile(id), meta);
-              send('progress', event);
+              send('progress', webEvent);
             });
             turn.status = 'completed'; turn.answer = result.answer;
             session.saveState(); meta.updatedAt = new Date().toISOString(); save(metaFile(id), meta);
@@ -213,7 +258,8 @@ export function createWebServer(options: ServerOptions) {
           const runs = [...session.runs.values()].map(({ modelVersion, archive }) => ({ modelVersion, ...archive,
             // The retained viewer expects run hashes in its metadata envelope.
             meta: { modelHash: archive.modelHash, settingsHash: archive.settingsHash }, analysis_type: archive.request.type }));
-          return json(response, 200, { currentVersion: session.current ?? null, runs, queries: session.queries });
+          return json(response, 200, { currentVersion: session.current ?? null, runs, queries: session.queries, sources: session.sources, records: session.records, assumptions: session.assumptions,
+            ledger: existsSync(path.join(dir(id), 'ledger.jsonl')) ? readFileSync(path.join(dir(id), 'ledger.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [] });
         }
       }
       if (url.pathname.startsWith('/api/')) throw new RequestError(404, 'API route not found');
@@ -234,8 +280,7 @@ export function createWebServer(options: ServerOptions) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const llm: LlmConfig = JSON.parse(readFileSync(process.env.SCLAW_LLM_CONFIG ?? path.join(ROOT, 'llm.local.json'), 'utf8'));
-  const server = createWebServer({ llm, dataDir: process.env.SCLAW_WEB_DATA });
+  const server = createWebServer({ dataDir: process.env.SCLAW_WEB_DATA });
   const port = Number(process.env.SCLAW_WEB_PORT ?? 3000);
   server.listen(port, '127.0.0.1', () => console.log(`StructureClaw: http://127.0.0.1:${port}`));
 }

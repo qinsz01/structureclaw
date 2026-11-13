@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { request as httpRequest, type Server } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { createServer, request as httpRequest, type Server } from 'node:http';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createWebServer } from '../src/server.ts';
@@ -55,7 +55,7 @@ test('HTTP: create, upload, stream, answer, model/results, restart, follow-up an
   let origin = await listen(server);
   t.after(() => close(server));
   const settings = await (await fetch(`${origin}/api/settings`)).json();
-  assert.deepEqual(settings, { model: 'fake-structural-model', baseUrl });
+  assert.deepEqual(settings, { model: 'fake-structural-model', baseUrl, hasApiKey: true, dataDir: dir });
   const created = await fetch(`${origin}/api/conversations`, { method: 'POST' });
   assert.equal(created.status, 201);
   const { id } = await created.json();
@@ -140,7 +140,7 @@ test('HTTP: validation, origin/path isolation, secret redaction and interrupted-
   assert.equal((await fetch(`${url}/turns`, json({}))).status, 400);
   assert.equal((await fetch(`${url}/turns`, { method: 'POST', body: '{bad' })).status, 400);
   assert.equal((await fetch(`${url}/turns`, json({ text: 'Test', attachments: ['another-conversations-file'] }))).status, 400);
-  assert.equal((await fetch(`${origin}/api/settings`, { method: 'POST' })).status, 404);
+  assert.equal((await fetch(`${origin}/api/settings`, { method: 'POST' })).status, 400);
   assert.equal((await fetch(`${origin}/llm.local.json`)).status, 404);
   const secretEvents: any[] = [];
   await events(await fetch(`${url}/turns`, json({ text: 'echo-secret' })), (type, data) => { if (type === 'answer') secretEvents.push(data); });
@@ -205,4 +205,129 @@ test('HTTP: text, images and PDF attachments preserve originals and expose reada
   assert.equal(session.files.has(broken.inputName), false);
   assert.equal(readFileSync(session.files.get(document.inputName)!.path, 'utf8'), pdf);
   assert.ok(session.sources.some(source => source.source === note.inputName && source.value === 10));
+});
+
+
+test('HTTP settings: write-only key, private web config, preserved fields and next-turn snapshot', { timeout: 120_000 }, async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sclaw-web-settings-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dataDir = path.join(dir, 'web');
+  const fallback = path.join(dir, 'llm.local.json');
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  t.after(() => release());
+  let reached!: () => void;
+  const pending = new Promise<void>(resolve => { reached = resolve; });
+  const oldRequests: Record<string, unknown>[] = [];
+  const newRequests: { body: Record<string, unknown>; authorization: string | undefined }[] = [];
+  const oldFake = createFakeLlm(async (_messages, body) => {
+    oldRequests.push(body);
+    if (oldRequests.length === 1) { reached(); await blocked; }
+  });
+  const newFake = createFakeLlm(async (_messages, body, authorization) => { newRequests.push({ body, authorization }); });
+  const oldUrl = await listen(oldFake); const newUrl = await listen(newFake);
+  t.after(() => close(oldFake)); t.after(() => close(newFake));
+  const initial = { baseUrl: oldUrl, model: 'original', apiKey: TEST_KEY, maxTokens: 1234,
+    extraBody: { temperature: 0.2 }, retryBody: { temperature: 0.1 }, timeoutMs: 10000, customField: 'preserved' };
+  writeFileSync(fallback, JSON.stringify(initial));
+  const originalBytes = readFileSync(fallback);
+  const options = { llmConfigPath: fallback, dataDir, systemPrompt: 'Settings test' };
+  let server = createWebServer(options); let origin = await listen(server);
+  t.after(() => close(server));
+  const settingsUrl = () => `${origin}/api/settings`;
+  const view = await (await fetch(settingsUrl())).json();
+  assert.deepEqual(Object.keys(view).sort(), ['baseUrl', 'dataDir', 'hasApiKey', 'model']);
+  assert.equal(view.hasApiKey, true); assert.equal(view.model, 'original');
+  assert.ok(!JSON.stringify(view).includes(TEST_KEY));
+  for (const input of [{ model: '', baseUrl: newUrl }, { model: 'x', baseUrl: 'file:///tmp/config' },
+    { model: 'x', baseUrl: 'https://user:password@example.invalid' }, { model: 'x', baseUrl: `${newUrl}?token=secret` },
+    { model: 'x', baseUrl: newUrl, apiKey: 42 }]) {
+    assert.equal((await fetch(settingsUrl(), json(input))).status, 400);
+  }
+  assert.equal(existsSync(path.join(dataDir, 'llm.json')), false);
+  const { id } = await (await fetch(`${origin}/api/conversations`, { method: 'POST' })).json();
+  const conversationUrl = `${origin}/api/conversations/${id}`;
+  const attachment = await (await fetch(`${conversationUrl}/attachments?name=input.json`, { method: 'POST', body: JSON.stringify(cantilever) })).json();
+  const response = await fetch(`${conversationUrl}/turns`, json({ text: 'Solve the attached cantilever.', attachments: [attachment.id] }));
+  const stream = events(response, () => {});
+  await pending;
+  const replacementKey = 'fake-replacement-for-settings-test';
+  const saved = await fetch(settingsUrl(), json({ model: 'updated', baseUrl: newUrl, apiKey: replacementKey, maxTokens: 9 }));
+  assert.equal(saved.status, 200);
+  const savedView = await saved.json();
+  assert.deepEqual(savedView, { model: 'updated', baseUrl: newUrl, hasApiKey: true, dataDir });
+  const webFile = path.join(dataDir, 'llm.json');
+  assert.equal(statSync(webFile).mode & 0o777, 0o600);
+  assert.deepEqual(readFileSync(fallback), originalBytes);
+  assert.deepEqual(JSON.parse(readFileSync(webFile, 'utf8')), { ...initial, model: 'updated', baseUrl: newUrl, apiKey: replacementKey });
+  release(); await stream;
+  assert.ok(oldRequests.length > 1);
+  assert.ok(oldRequests.every(body => body.model === 'original'));
+  assert.equal(newRequests.length, 0);
+  await events(await fetch(`${conversationUrl}/turns`, json({ text: 'Continue.' })), () => {});
+  assert.equal(newRequests.at(-1)!.body.model, 'updated');
+  assert.equal(newRequests.at(-1)!.body.max_tokens, 1234);
+  assert.equal(newRequests.at(-1)!.body.temperature, 0.2);
+  assert.equal(newRequests.at(-1)!.authorization, `Bearer ${replacementKey}`);
+  // Blank key keeps the saved key, and fields edited independently in the web file survive.
+  const previous = JSON.parse(readFileSync(webFile, 'utf8'));
+  writeFileSync(webFile, JSON.stringify({ ...previous, retryBody: { preserved: true }, anotherField: 7 }));
+  await fetch(settingsUrl(), json({ model: 'updated-again', baseUrl: newUrl, apiKey: '   ' }));
+  const kept = JSON.parse(readFileSync(webFile, 'utf8'));
+  assert.equal(kept.apiKey, replacementKey); assert.equal(kept.anotherField, 7);
+  assert.deepEqual(kept.retryBody, { preserved: true });
+  assert.equal(statSync(webFile).mode & 0o777, 0o600);
+  await close(server);
+  // Web config takes precedence even when the fallback is absent.
+  rmSync(fallback);
+  server = createWebServer(options); origin = await listen(server);
+  const restarted = await (await fetch(settingsUrl())).json();
+  assert.equal(restarted.model, 'updated-again'); assert.equal(restarted.hasApiKey, true);
+  const settingsText = JSON.stringify(restarted);
+  assert.ok(!settingsText.includes(replacementKey)); assert.ok(!settingsText.includes(TEST_KEY));
+  assert.deepEqual(Object.keys(restarted).sort(), ['baseUrl', 'dataDir', 'hasApiKey', 'model']);
+});
+
+test('HTTP settings: web config is used before an injected fallback; absent key is a boolean', async t => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'sclaw-web-precedence-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(path.join(dataDir, 'llm.json'), JSON.stringify({ model: 'saved', baseUrl: 'http://localhost:1234', apiKey: '' }));
+  const server = createWebServer({ dataDir, llm: { model: 'fallback', baseUrl: 'http://localhost:9999', apiKey: TEST_KEY } });
+  const origin = await listen(server); t.after(() => close(server));
+  const view = await (await fetch(`${origin}/api/settings`)).json();
+  assert.deepEqual(view, { model: 'saved', baseUrl: 'http://localhost:1234', hasApiKey: false, dataDir });
+});
+
+
+test('HTTP progress retains arguments for every tool in the same model reply', async t => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'sclaw-web-tools-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  let inputName = '';
+  const args = () => [{ name: inputName, offset: 0 }, { name: inputName, offset: 1 }];
+  const fake = createServer(async (request, response) => {
+    let body = ''; for await (const chunk of request) body += chunk;
+    const { messages } = JSON.parse(body);
+    const delta = messages.at(-1).role === 'user'
+      ? { tool_calls: args().map((value, index) => ({ index, id: `read-${index}`, type: 'function', function: { name: 'read_input', arguments: JSON.stringify(value) } })) }
+      : { content: 'Inputs read.' };
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.end(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: 'tool_calls' in delta ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`);
+  });
+  const baseUrl = await listen(fake); t.after(() => close(fake));
+  const server = createWebServer({ dataDir, llm: { baseUrl, model: 'fake', apiKey: TEST_KEY } });
+  const origin = await listen(server); t.after(() => close(server));
+  const { id } = await (await fetch(`${origin}/api/conversations`, { method: 'POST' })).json();
+  const url = `${origin}/api/conversations/${id}`;
+  const file = await (await fetch(`${url}/attachments?name=note.txt`, { method: 'POST', body: 'Input note.' })).json();
+  inputName = file.inputName;
+  const starts: any[] = []; const ends: any[] = [];
+  await events(await fetch(`${url}/turns`, json({ text: 'Read the note.', attachments: [file.id] })), (type, data) => {
+    if (type === 'progress' && data.type === 'tool_start') starts.push(data);
+    if (type === 'progress' && data.type === 'tool_end') ends.push(data);
+  });
+  assert.deepEqual(starts.map(event => event.args), args());
+  assert.equal(ends.length, 2); assert.ok(ends.every(event => event.output !== undefined));
+  const restored = await (await fetch(url)).json();
+  assert.deepEqual(restored.turns[0].events.filter((event: any) => event.type === 'tool_start'), starts);
 });
