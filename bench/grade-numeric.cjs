@@ -1,5 +1,5 @@
 'use strict';
-// Numerical reports only, without native jobs or evidence binding.
+// Numerical reports only; L3/L4 use independently captured fixed native reference states.
 // Usage: node bench/grade-numeric.cjs <collection> <edition> <refs-root> <bench-repo> <new-output> [official-grading.json]
 const fs = require('node:fs');
 const path = require('node:path');
@@ -14,7 +14,22 @@ const units = { m: ['length', 1], mm: ['length', .001], rad: ['angle', 1], mrad:
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
-function evaluateReported(ref, answer, evaluateDerivedQuantities) {
+function evaluateGlobal(ref, answer, fixed, judge) {
+  if (!fixed) throw Error('L3/L4 require --standards from build-numeric-reference.ts');
+  const id = ref.kind === 'analysis' ? 'analysis' : ['G0', 'G1', 'G2'].map(g => answer?.design?.[g]).join('-');
+  const variant = fixed.variants[id];
+  if (!variant) return { status: 'failed', passed: false, reportedResponsePassed: false, comparisons: [], failures: ['Unissued design choice'] };
+  const groupKey = ref.kind === 'analysis' ? 'jobIdsByScenario' : 'jobIdsByModel';
+  let observed, failure;
+  try {
+    observed = judge.observe(ref, { ...answer, [groupKey]: variant.groups }, variant.jobs);
+  } catch (error) { failure = error.message; }
+  return { status: failure ? 'failed' : 'passed', passed: !failure, reportedResponsePassed: !failure,
+    comparisons: [], failures: failure ? [failure] : [], expected: variant.answer, observed };
+}
+
+function evaluateReported(ref, answer, evaluateDerivedQuantities, fixed, judge) {
+  if (['analysis', 'project'].includes(ref.kind)) return evaluateGlobal(ref, answer, fixed, judge);
   const comparisons = [], failures = [];
   function compare(group, id, row, expected, unit, tolerance) {
     const source = units[row?.unit], target = units[unit];
@@ -83,16 +98,24 @@ function evaluateReported(ref, answer, evaluateDerivedQuantities) {
 
 function compareOfficial(rows, official) {
   const disagreements = [], notEvaluated = [];
+  const verdict = { compared: 0, agreements: 0, rate: null, disagreements: [] };
   let compared = 0, agreements = 0;
   for (const row of rows) {
     const match = official.rows.find(item => item.caseId === row.caseId && item.turnId === row.turnId);
+    if (typeof match?.passed === 'boolean') {
+      verdict.compared++;
+      if (match.passed === row.passed) verdict.agreements++;
+      else verdict.disagreements.push({ caseId: row.caseId, turnId: row.turnId, official: match.passed, numeric: row.passed,
+        reason: match.error?.message ?? match.result?.metrics?.find(m => !m.pass)?.detail ?? 'Numeric report differs from official evidence verdict', failures: row.failures });
+    }
     const metrics = match?.result?.metrics ?? [];
-    const metric = metrics.find(item => item.name === 'reported_response');
+    const global = ['analysis', 'project'].includes(row.referenceKind);
+    const metric = metrics.find(item => item.name === (global ? 'physical_input_native_global_metrics_governors_and_decision' : 'reported_response'));
     const error = metrics.find(item => item.name === 'complete_valid_evidence' && !item.pass)?.detail;
     // The frozen judge throws on a bad report before appending reported_response=false.
-    const reportFailure = typeof error === 'string' && /^(Unique reported quantities required|Reported request coverage differs|Invalid value\/unit|Reported signed value differs|Peak time differs)/.test(error);
+    const reportFailure = global ? !!match?.result : typeof error === 'string' && /^(Unique reported quantities required|Reported request coverage differs|Invalid value\/unit|Reported signed value differs|Peak time differs)/.test(error);
     if (row.reportedResponsePassed === null || !metric && !reportFailure) {
-      notEvaluated.push({ caseId: row.caseId, turnId: row.turnId, reason: error ?? (row.referenceKind === 'clarify' ? 'Clarification-only turn; reported_response is not applicable'
+      notEvaluated.push({ caseId: row.caseId, turnId: row.turnId, reason: error ?? match?.error?.message ?? (row.referenceKind === 'clarify' ? 'Clarification-only turn; reported_response is not applicable'
         : row.reportedResponsePassed === null ? row.status : 'Official report stage not reached') });
       continue;
     }
@@ -102,14 +125,20 @@ function compareOfficial(rows, official) {
     else disagreements.push({ caseId: row.caseId, turnId: row.turnId, official: expected, numeric: row.reportedResponsePassed,
       reason: error ?? 'Official reported_response differs; inspect numerical comparisons', comparisons: row.comparisons.filter(c => c.group === 'quantities'), failures: row.failures });
   }
-  return { compared, agreements, rate: compared ? agreements / compared : null, disagreements, notEvaluated };
+  verdict.rate = verdict.compared ? verdict.agreements / verdict.compared : null;
+  return { compared, agreements, rate: compared ? agreements / compared : null, disagreements, notEvaluated, verdict };
 }
 
 function main(args) {
+  const index = args.indexOf('--standards');
+  const standards = index < 0 ? undefined : read(path.resolve(args.splice(index, 2)[1]));
   const [collection, edition, refsRoot, bench, output, official] = args.map(p => path.resolve(p));
   if (!output) throw Error('Usage: node bench/grade-numeric.cjs <collection> <edition> <refs-root> <bench-repo> <new-output> [official-grading.json]');
   const { evaluateDerivedQuantities } = require(path.join(bench, 'lib/requested-quantities.cjs'));
+  const judge = require(path.join(bench, 'scripts/research300_v3/evaluate-v33.cjs'));
   const manifestBytes = fs.readFileSync(path.join(edition, 'manifest.json')), manifest = JSON.parse(manifestBytes);
+  if (standards && (standards.schema !== 'sclaw-numeric-reference/v1' || standards.editionManifestSha256 !== sha(manifestBytes))) throw Error('Standards edition mismatch');
+  if (standards && standards.sources['evaluate-v33.cjs'] !== sha(fs.readFileSync(path.join(bench, 'scripts/research300_v3/evaluate-v33.cjs')))) throw Error('Standards judge mismatch');
   const refs = read(path.join(edition, 'reference-map.json')), rows = [];
   const collected = new Set(fs.readdirSync(path.join(collection, 'cases')));
   for (const id of collected) if (!manifest.cases.some(entry => entry.id === id)) throw Error(`Case not in edition: ${id}`);
@@ -129,7 +158,9 @@ function main(args) {
         try { answer = read(path.join(dir, 'answer.json')); } catch (error) {
           if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
         }
-        grade = evaluateReported(ref, answer, evaluateDerivedQuantities);
+        const fixed = standards?.rows[`${entry.id}/${turn.id}`];
+        if (fixed && fixed.referenceSha256 !== sha(bytes)) throw Error(`Standards reference mismatch: ${entry.id}/${turn.id}`);
+        grade = evaluateReported(ref, answer, evaluateDerivedQuantities, fixed, judge);
       }
       rows.push({ caseId: entry.id, turnId: turn.id, family: entry.family, engine: ref.engine, referenceKind: ref.kind, ...grade });
     }
