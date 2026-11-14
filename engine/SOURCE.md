@@ -20,3 +20,5 @@ Verification on 2026-11-12:
 - `ts/result-data.ts` reproduced the recorded member section forces exactly.
 
 The engine was written by the StructureClaw contributors. See the original repository history for authorship. The MIT license and its copyright notice apply.
+
+Local change on 2026-11-14: the shared member mesh compiler optionally connects axial beam nodes, including YJK's inclined-column plan joints, enabled only by YJK, with native segment geometry/property audits and physical result/self-weight restoration retained; added subdivision acceptance and rejection tests.

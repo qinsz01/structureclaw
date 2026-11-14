@@ -1,6 +1,6 @@
 """Deterministic physical-member refinement shared by commercial adapters.
 
-Only load breakpoints become connected analysis nodes. Source IDs, geometry,
+Load breakpoints and optionally existing axial nodes connect segments. Source IDs, geometry,
 loads and physical end releases are preserved by the returned mapping; native
 execution and result/section conventions remain the adapter's responsibility.
 """
@@ -16,8 +16,15 @@ def _hash(value):
                                     ensure_ascii=False, allow_nan=False).encode()).hexdigest()
 
 
-def compile_load_breakpoints(model: dict, *, engine: str, beam_hinges, node_fields=None) -> tuple[dict, dict | None]:
+def compile_load_breakpoints(model: dict, *, engine: str, beam_hinges, node_fields=None,
+                             connect_existing_nodes=False, connection_nodes=()) -> tuple[dict, dict | None]:
     nodes = {row['id']: row for row in model['nodes']}
+    connections = dict(nodes)
+    for node in connection_nodes:
+        if node['id'] in connections:
+            raise ValueError('Reserved mesh node ID collision / 分段节点 ID 冲突')
+        connections[node['id']] = node
+    mesh_nodes = set(nodes)
     elements = {row['id']: row for row in model['elements']}
     loads = [load for case in model.get('load_cases', []) for load in case['loads']]
     mesh = copy.deepcopy(model)
@@ -39,6 +46,21 @@ def compile_load_breakpoints(model: dict, *, engine: str, beam_hinges, node_fiel
                 cuts.update((start, end))
         if any(not math.isfinite(x) or not 0 <= x <= length for x in cuts):
             raise ValueError('Member load position outside physical member / 构件荷载位置越界')
+        existing = {}
+        if connect_existing_nodes and member['type'] == 'beam':
+            direction = [(last[k]-first[k])/length for k in ('x', 'y', 'z')]
+            for node in connections.values():
+                if node['id'] in member['nodes']:
+                    continue
+                position = sum((node[k]-first[k])*d for k, d in zip(('x', 'y', 'z'), direction))
+                point = [first[k]+position*d for k, d in zip(('x', 'y', 'z'), direction)]
+                if not 1e-7 < position < length-1e-7 or math.dist(point, [node[k] for k in ('x', 'y', 'z')]) > 1e-7:
+                    continue
+                position = next((cut for cut in cuts if abs(cut-position) <= 8*math.ulp(max(1., length))), position)
+                if position in existing:
+                    raise ValueError('Ambiguous axial mesh node / 构件轴线上节点不唯一')
+                existing[position] = node['id']
+                cuts.add(position)
         cuts = sorted(cuts)
         if len(cuts) == 2:
             mesh['elements'].append(copy.deepcopy(member))
@@ -50,6 +72,13 @@ def compile_load_breakpoints(model: dict, *, engine: str, beam_hinges, node_fiel
         releases = beam_hinges(member)
         chain = [first['id']]
         for i, position in enumerate(cuts[1:-1], 1):
+            if position in existing:
+                key = existing[position]
+                if key not in mesh_nodes:
+                    mesh['nodes'].append(copy.deepcopy(connections[key]))
+                    mesh_nodes.add(key)
+                chain.append(key)
+                continue
             key = f'__{engine}__{member["id"]}__n{i}'
             if key in nodes:
                 raise ValueError('Reserved mesh node ID collision / 分段节点 ID 冲突')
@@ -106,6 +135,7 @@ def compile_load_breakpoints(model: dict, *, engine: str, beam_hinges, node_fiel
     receipt = {'schema': f'sclaw-{engine}-physical-mesh/v1', 'physicalModelHash': _hash(model),
                'compiledModelHash': _hash(mesh), 'members': mappings,
                'physicalNodeIds': list(nodes), 'positionUnit': 'm',
-               'reason': 'native-connected-load-breakpoint-segments'}
+               'reason': ('native-connected-axial-node-and-load-breakpoint-segments' if connect_existing_nodes else
+                          'native-connected-load-breakpoint-segments')}
     return mesh, receipt
 

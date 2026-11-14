@@ -78,3 +78,59 @@ def test_roof_breakpoints_keep_validated_natural_floor_with_mixed_explicit_assig
     definitions = compile_load_definitions(compiled)
     assert definitions[0]['loads'][0]['targetKind'] == 'node'
     assert definitions[0]['loads'][0]['components'][0] == 5
+
+
+def test_axial_node_is_reused_with_load_breakpoints_releases_and_physical_results():
+    source, beam = model()
+    member = next(row for row in source['elements'] if row['id'] == beam)
+    first, last = [next(row for row in source['nodes'] if row['id'] == key) for key in member['nodes']]
+    source['nodes'].append({'id': 'joint', **{k: first[k]+(last[k]-first[k])/6*1.7 for k in ('x', 'y', 'z')}})
+    member['releases'] = {'i': {'ry': True, 'rz': True}, 'j': {'ry': True, 'rz': True}}
+    source.setdefault('metadata', {})['elementReferenceVectors'] = {beam: [0, 1, 0]}
+    before = copy.deepcopy(source)
+    compiled, receipt = compile_member_mesh(source)
+    assert source == before
+    segments = [row for row in compiled['elements'] if row['id'] in {s['id'] for s in receipt['members'][beam]}]
+    assert segments[1]['nodes'][1] == segments[2]['nodes'][0] == 'joint'
+    assert next(load for load in compiled['load_cases'][0]['loads'] if load['id'] == 'point')['node'] == 'joint'
+    assert [row.get('releases', {}) for row in segments] == [
+        {'i': {'ry': True, 'rz': True}}, {}, {}, {'j': {'ry': True, 'rz': True}}]
+    assert all(compiled['metadata']['elementReferenceVectors'][row['id']] == [0, 1, 0] for row in segments)
+    assert not any(row['id'].endswith('__n2') for row in compiled['nodes'])
+
+
+@pytest.mark.parametrize('offset', [0, .001])
+def test_axial_node_connectivity_is_yjk_only_and_requires_collinearity(offset):
+    from structure_protocol.member_mesh import compile_load_breakpoints
+    source = {'nodes': [{'id': 'a', 'x': 0, 'y': 0, 'z': 3}, {'id': 'b', 'x': 6, 'y': 0, 'z': 3},
+                        {'id': 'joint', 'x': 2, 'y': offset, 'z': 3}],
+              'elements': [{'id': 'beam', 'type': 'beam', 'nodes': ['b', 'a']}], 'load_cases': []}
+    unchanged, receipt = compile_load_breakpoints(source, engine='pkpm', beam_hinges=lambda member: [0, 0])
+    assert unchanged is source and receipt is None
+    compiled, receipt = compile_member_mesh(source)
+    if offset:
+        assert compiled is source and receipt is None
+    else:
+        assert [(row['start'], row['end']) for row in receipt['members']['beam']] == [(0, 4), (4, 6)]
+        assert [row['nodes'] for row in compiled['elements']] == [['b', 'joint'], ['joint', 'a']]
+        assert len(compiled['nodes']) == 3
+
+
+def test_inclined_column_plan_joint_splits_beam_without_becoming_a_physical_node():
+    source = {'stories': [{'id': 'S1', 'elevation': 0, 'height': 3}, {'id': 'S2', 'elevation': 3, 'height': 3}],
+              'nodes': [{'id': 'lower', 'x': 2, 'y': 0, 'z': 3}, {'id': 'upper', 'x': 4, 'y': 2, 'z': 6},
+                        {'id': 'a', 'x': 0, 'y': 0, 'z': 6}, {'id': 'b', 'x': 6, 'y': 0, 'z': 6}],
+              'elements': [{'id': 'column', 'type': 'column', 'nodes': ['lower', 'upper']},
+                           {'id': 'beam', 'type': 'beam', 'nodes': ['a', 'b']}], 'load_cases': []}
+    before = copy.deepcopy(source)
+    mesh, receipt = compile_member_mesh(source)
+    assert source == before
+    assert receipt['physicalNodeIds'] == ['lower', 'upper', 'a', 'b']
+    joint, = [row for row in mesh['nodes'] if row['id'] not in receipt['physicalNodeIds']]
+    assert joint == {'id': joint['id'], 'x': 2, 'y': 0, 'z': 6, 'story': 'S2'}
+    assert [(row['start'], row['end']) for row in receipt['members']['beam']] == [(0, 2), (2, 6)]
+    assert [row['nodes'] for row in mesh['elements'] if row['type'] == 'beam'] == [['a', joint['id']], [joint['id'], 'b']]
+    source['nodes'][1]['x'], source['nodes'][1]['y'] = 2, 0
+    assert compile_member_mesh(source)[1] is not None  # Reuse the now physical axial endpoint.
+    source['nodes'][1]['z'] = 7
+    assert compile_member_mesh(source)[1] is None  # The existing height-offset plan joint suppresses a second joint.

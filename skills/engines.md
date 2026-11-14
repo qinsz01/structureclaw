@@ -3,6 +3,8 @@
 - `opensees` (default): OpenSees 3.7 through OpenSeesPy. It runs linear static analysis of 2-D and 3-D frames and trusses, and modal and time-history analysis (`type: "dynamic"`). Self-weight, P-Delta and similar options come from `analysis_control`.
 - `pkpm`, `yjk`: commercial engines, available when StructureClaw runs on the Windows host with PKPM or YJK installed. They solve every needed load case in one native job; a task that names them must use them.
 
+YJK preprocessing connects and subdivides beams at axial grid nodes (including inclined-column plan joints) and planar beam intersections; verified collinear subdivisions at grid nodes retain the original member IDs and positions in results.
+
 A run solves each requested load case or combination separately and keeps all the results under one runId. Runs are immutable, so after changing the model, run again.
 
 ## Dynamic analysis

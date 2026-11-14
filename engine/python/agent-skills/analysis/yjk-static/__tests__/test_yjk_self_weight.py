@@ -74,10 +74,16 @@ def test_design_adopts_same_weight_compilation_and_keeps_native_weight_disabled(
     assert plan['parameters']['float'] == {'801': 0., '803': 0.}
 
 
-def test_mesh_weight_mapping_preserves_original_members_and_exact_load_intervals():
+@pytest.mark.parametrize('breakpoint', ['point', 'axial-node'])
+def test_mesh_weight_mapping_preserves_original_members_and_exact_load_intervals(breakpoint):
     from member_mesh import compile_member_mesh
     source = model()
-    source['load_cases'][0]['loads'].append({'type': 'point', 'element': 'BX0', 'position': 1.7, 'fz': -5})
+    if breakpoint == 'point':
+        source['load_cases'][0]['loads'].append({'type': 'point', 'element': 'BX0', 'position': 1.7, 'fz': -5})
+    else:
+        beam = next(row for row in source['elements'] if row['id'] == 'BX0')
+        a, b = [next(row for row in source['nodes'] if row['id'] == key) for key in beam['nodes']]
+        source['nodes'].append({'id': 'joint', **{k: a[k]+(b[k]-a[k])*1.7/6 for k in ('x', 'y', 'z')}})
     mesh, receipt = compile_member_mesh(source)
     compiled = compile_self_weight(mesh)
     compiled['executedCompilation'] = [{**row, 'intensityVectorKnM': [0,0,-4.41299]}

@@ -97,6 +97,46 @@ class NativeMaterialTests(unittest.TestCase):
         self.assertTrue(actual["passed"])
         self.assertEqual(actual["members"]["beam"]["nativeFrameId"], "987")
 
+    def test_collinear_subdivision_requires_complete_matching_native_segments(self):
+        from member_mesh import compile_member_mesh
+        for change in (None, 'noncollinear', 'gap', 'missing', 'overlap', 'section', 'material', 'release', 'stiffness'):
+            with self.subTest(change=change):
+                model, fe = fixture()
+                model['elements'][0]['type'] = 'beam'
+                model['nodes'].append({'id': 'joint', 'x': 1, 'y': 0, 'z': 3})
+                model['load_cases'] = []
+                mesh, receipt = compile_member_mesh(model)
+                self.assertEqual([(s['start'], s['end']) for s in receipt['members']['beam']], [(0, 1), (1, 4)])
+                fe['nodes']['mid'] = [1, 0, 3]
+                fe['frames']['988'] = copy.deepcopy(fe['frames']['987'])
+                fe['frames']['987']['nodes'] = ['mid', '88']
+                fe['frames']['988']['nodes'] = ['54', 'mid']
+                if change == 'noncollinear':
+                    fe['nodes']['mid'][1] = .01
+                elif change == 'gap':
+                    fe['nodes']['gap'] = [1.01, 0, 3]
+                    fe['frames']['988']['nodes'][1] = 'gap'
+                elif change == 'missing':
+                    del fe['frames']['988']
+                elif change == 'overlap':
+                    fe['frames']['989'] = copy.deepcopy(fe['frames']['988'])
+                elif change == 'section':
+                    fe['sections']['6'] = copy.deepcopy(fe['sections']['5'])
+                    fe['sections']['6']['P'][0] = .16
+                    fe['sections']['6']['raw']['P'] = '0.16,0.003125,0.001125,0.00281737'
+                    fe['frames']['988']['sectionId'] = '6'
+                elif change == 'material':
+                    fe['materials']['4'] = {'P': [206000000., .25]}
+                    fe['frames']['988']['materialId'] = '4'
+                elif change == 'release':
+                    fe['frames']['988']['R'][0] = 100
+                elif change == 'stiffness':
+                    fe['frames']['988']['RF'][1] = 1.1
+                audit = materials.audit_frames(mesh, fe)
+                self.assertEqual(audit['passed'], change is None, audit['failures'])
+                if change is None:
+                    self.assertEqual({row['nativeFrameId'] for row in audit['members'].values()}, {'987', '988'})
+
     def test_material_poisson_and_explicit_G_and_J_mismatches_are_not_ignored(self):
         for change, expected in ((lambda m, f: f["materials"]["3"]["P"].__setitem__(1, .25), "nu"),
                                  (lambda m, f: m["materials"][0].__setitem__("G", 79000), "G"),

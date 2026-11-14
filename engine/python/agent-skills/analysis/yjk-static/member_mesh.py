@@ -1,4 +1,4 @@
-"""Compile load breakpoints into native beams, retaining physical ownership.
+"""Compile axial nodes and load breakpoints into native beams, retaining physical ownership.
 
 YJK's point/partial load fixed-end vectors omit shear flexibility. Connected
 segments with full-span loads and real nodal point forces preserve that physics.
@@ -21,15 +21,38 @@ def compile_member_mesh(model: dict) -> tuple[dict, dict | None]:
     from structure_protocol.member_mesh import compile_load_breakpoints
     from yjk_native_boundaries import beam_release_plan
     story_geometry = None
-    def node_fields(member):
+    def geometry():
         nonlocal story_geometry
         if story_geometry is None:
             from native_story_geometry import compile_story_geometry
             story_geometry = compile_story_geometry(model)
+        return story_geometry
+    def node_fields(member):
         # Sloped roofs retain the validated physical member's natural floor.
-        return {'story': story_geometry['members'][member['id']]['floor']}
+        return {'story': geometry()['members'][member['id']]['floor']}
+    nodes = {row['id']: row for row in model['nodes']}
+    connections = {}
+    for member in model['elements']:
+        if member['type'] != 'column':
+            continue
+        lower, upper = [nodes[key] for key in member['nodes']]
+        if all(lower[k] == upper[k] for k in ('x', 'y')):
+            continue
+        layout = geometry()
+        floor = layout['members'][member['id']]['floor_index']
+        plan = layout['nodes'][lower['id']]
+        if any(row['floor_index'] == floor and all(row[k] == plan[k] for k in ('x_mm', 'y_mm'))
+               for row in layout['nodes'].values()):
+            continue
+        # brace_arrange creates this lower-end plan joint at the upper floor.
+        # It can split an unrelated beam even though the rod starts below it.
+        key = f'__yjk__plan__{floor}__{plan["x_mm"]}__{plan["y_mm"]}'
+        story = layout['stories'][floor-1]
+        connections[key] = {'id': key, 'x': lower['x'], 'y': lower['y'],
+                            'z': story['top_elevation_m'], 'story': story['id']}
     return compile_load_breakpoints(model, engine='yjk',
-        beam_hinges=lambda member: beam_release_plan(member)['hinges'], node_fields=node_fields)
+        beam_hinges=lambda member: beam_release_plan(member)['hinges'], node_fields=node_fields,
+        connect_existing_nodes=True, connection_nodes=connections.values())
 
 
 def restore_physical_results(output: dict, receipt: dict | None) -> dict:
