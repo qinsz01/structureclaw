@@ -12,6 +12,8 @@ export function codegenRuntime(engine = 'OpenSees', env = process.env, platform:
     : !python || !existsSync(python) ? `Set SCLAW_CODEGEN_${name}_PYTHON to the vendor Python executable`
     : !docs || !existsSync(docs) || !statSync(docs).isDirectory() ? `Set SCLAW_VENDOR_DOCS to an official-docs root containing ${name.toLowerCase()}/`
     : undefined;
-  return { python: python ?? '', docs, root: env[`SCLAW_CODEGEN_${name}_ROOT`] || (python ? path.dirname(python) : undefined),
-    pythonPath: env[`SCLAW_CODEGEN_${name}_PYTHONPATH`], problem };
+  const root = env[`SCLAW_CODEGEN_${name}_ROOT`] || (python ? path.dirname(python) : undefined);
+  // The official PKPM example points JWSCYCLE at a project by writing this file in the installation.
+  const writes = name === 'PKPM' && root ? [path.join(root, 'PkpmCycle', 'DirectorySet.conf')] : [];
+  return { python: python ?? '', docs, root, writes, pythonPath: env[`SCLAW_CODEGEN_${name}_PYTHONPATH`], problem };
 }

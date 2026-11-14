@@ -114,8 +114,9 @@ Each script uses a Python audit hook: reads are limited to its work/inputs, Pyth
 and installation; Windows also permits the system .NET Framework v4 directory for pythonnet.
 Set `SCLAW_CODEGEN_PKPM_ROOT` / `SCLAW_CODEGEN_YJK_ROOT` (or
 `bench/run.ps1 -CodegenPkpmRoot / -CodegenYjkRoot`); the default is the vendor Python's folder.
-Writes are limited to work and temporary files; subprocess executables must be inside readable
-folders, and shells are refused. Denials are recorded separately in the ledger. This is not a
+Writes are limited to work and temporary files, plus PKPM's `PkpmCycle/DirectorySet.conf`, which
+the official example writes. Subprocess executables must be inside readable folders; shells and
+new Python processes are refused. Denials are recorded separately in the ledger. This is not a
 security sandbox: native code can bypass Python audit hooks.
 Commercial codegen numeric grading also requires every reported number to occur in script stdout
 before that turn's delivery. A script that prints a hand-calculated formula can still satisfy this rule.

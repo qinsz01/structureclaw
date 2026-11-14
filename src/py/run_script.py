@@ -6,6 +6,8 @@ import sys
 import tempfile
 import types
 
+SHELLS = ('cmd', 'cmd.exe', 'command.com', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'sh', 'bash', 'dash', 'zsh', 'ksh')
+
 
 def main():
     script = sys.argv[1]
@@ -33,6 +35,7 @@ def main():
     clr = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'Microsoft.NET',
                        'Framework64' if sys.maxsize > 2**32 else 'Framework', 'v4.0.30319') if os.name == 'nt' else None
     readable = roots([*policy['read'], sys.prefix, sys.base_prefix, temporary, clr])
+    files = roots(policy['write'])
 
     def inside(value, folders, directory=None):
         if isinstance(value, int) and directory is None:
@@ -43,12 +46,12 @@ def main():
         return any(value == folder or value.startswith(folder + os.sep) for folder in folders)
 
     def audit(event, args):
-        allowed = True
+        allowed, reason = True, 'outside the allowed folders'
         try:
             if event == 'open':
                 flags = args[2]
                 writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
-                allowed = inside(args[0], writable if writing else readable)
+                allowed = inside(args[0], writable if writing else readable) or writing and canonical(args[0]) in files
             elif event in ('os.listdir', 'os.scandir', 'os.chdir'):
                 allowed = inside(args[0] if args[0] is not None else os.getcwd(), readable)
             elif event in ('os.remove', 'os.rmdir', 'os.mkdir', 'os.chmod', 'os.chown', 'os.utime', 'os.truncate'):
@@ -66,9 +69,11 @@ def main():
                     executable = command[0] if isinstance(command, (list, tuple)) else shlex.split(command, posix=False)[0].strip('"')
                 executable = os.fsdecode(executable)
                 name = os.path.basename(executable).lower()
-                allowed = os.path.isabs(executable) and inside(executable, readable) and name not in (
-                    'cmd', 'cmd.exe', 'command.com', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe',
-                    'sh', 'bash', 'dash', 'zsh', 'ksh') and not name.endswith(('.bat', '.cmd', '.ps1'))
+                if name in SHELLS or name.endswith(('.bat', '.cmd', '.ps1')) or name.startswith('python'):
+                    # A shell or a second interpreter would run without this policy.
+                    allowed, reason = False, 'shells and new Python processes are not allowed; start the program directly'
+                else:
+                    allowed = os.path.isabs(executable) and inside(executable, readable)
                 if event == 'subprocess.Popen' and args[2] is not None:
                     allowed = allowed and inside(args[2], readable)
             elif event in ('os.system', 'os.startfile', 'os.startfile/2', 'os.fork', 'os.forkpty'):
@@ -76,7 +81,7 @@ def main():
         except (TypeError, ValueError, OSError, IndexError):
             allowed = False
         if not allowed:
-            message = f'{event}: outside the allowed folders'
+            message = f'{event}: {reason}'
             denied.write(json.dumps({'event': event, 'args': repr(args), 'error': message}, ensure_ascii=False) + '\n')
             denied.flush()
             raise PermissionError(message)

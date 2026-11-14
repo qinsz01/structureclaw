@@ -310,7 +310,7 @@ async function runScript(code: string, timeoutS: number, session: Session): Prom
   if (opsLog) writeFileSync(opsLog, '');
   const deniedLog = path.join(scripts, `${name}.denied.jsonl`);
   writeFileSync(deniedLog, '');
-  const policy = { denied: deniedLog, read: [work, path.join(session.dir, 'inputs'), PY_DIR, vendor.docs, vendor.root] };
+  const policy = { denied: deniedLog, read: [work, path.join(session.dir, 'inputs'), PY_DIR, vendor.docs, vendor.root], write: vendor.writes ?? [] };
   const started = Date.now();
   const outcome = await new Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }>(resolve => {
     // Vendor embedded Python may ignore PYTHONPATH; insert the helper/official SDK paths explicitly.

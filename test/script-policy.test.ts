@@ -28,9 +28,12 @@ Path('cmd.exe').write_text('shell fixture')
 Path('powershell.exe').write_text('shell fixture')
 with tempfile.TemporaryFile() as file:
     file.write(b'temp OK')
-result = subprocess.run([sys.executable, '-c', "print('child OK')"], capture_output=True, text=True)
-assert result.returncode == 0, result.stderr
-assert result.stdout.strip() == 'child OK'
+if os.name != 'nt':
+    Path('child').write_text('#!/bin/sh\\necho child OK\\n')
+    os.chmod('child', 0o755)
+    result = subprocess.run([str(Path('child').resolve())], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'child OK'
 for action in [
     lambda: Path(${JSON.stringify(path.join(forbidden, 'secret.txt'))}).read_text(),
     lambda: os.listdir(${JSON.stringify(forbidden)}),
@@ -44,26 +47,27 @@ for action in [
     lambda: subprocess.run([str(Path('cmd.exe').resolve())]),
     lambda: subprocess.run([str(Path('powershell.exe').resolve())]),
     lambda: os.system('echo no'),
+    lambda: subprocess.run([sys.executable, '-c', 'pass']),
 ]:
     try:
         action()
     except PermissionError as error:
-        assert 'outside the allowed folders' in str(error)
+        assert 'allowed' in str(error)
     else:
         raise AssertionError('access was allowed')
-print('12 denials; inputs, work, temporary files and allowed executable OK')
+print('13 denials; inputs, work, temporary files and allowed executable OK')
 `;
     const result = JSON.parse((await runTool('run_python', JSON.stringify({ code }), session)).text);
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.match(result.stdout, /12 denials/);
+    assert.match(result.stdout, /13 denials/);
     assert.doesNotMatch(JSON.stringify(result), /denied\.jsonl|SCLAW_SCRIPT_POLICY/);
     const ledger = readFileSync(path.join(session.dir, 'ledger.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
     const record = ledger.at(-1).deniedLog;
     const bytes = readFileSync(path.join(session.dir, record.path));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), record.sha256);
     const denied = bytes.toString().trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(denied.length, 12);
+    assert.equal(denied.length, 13);
     assert.deepEqual(denied.map(row => row.event), ['open', 'os.listdir', 'os.scandir', 'os.chdir', 'open', 'open', 'open',
-      'subprocess.Popen', 'subprocess.Popen', 'subprocess.Popen', 'subprocess.Popen', 'os.system']);
+      'subprocess.Popen', 'subprocess.Popen', 'subprocess.Popen', 'subprocess.Popen', 'os.system', 'subprocess.Popen']);
   }
 });
