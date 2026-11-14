@@ -48,6 +48,7 @@ for action in [
     lambda: subprocess.run([str(Path('powershell.exe').resolve())]),
     lambda: os.system('echo no'),
     lambda: subprocess.run([sys.executable, '-c', 'pass']),
+    lambda: subprocess.run(f'"{sys.executable}" -c "print(\\"no\\")"'),
 ]:
     try:
         action()
@@ -55,19 +56,21 @@ for action in [
         assert 'allowed' in str(error)
     else:
         raise AssertionError('access was allowed')
-print('13 denials; inputs, work, temporary files and allowed executable OK')
+import linecache
+assert linecache.getline(__file__, 1).startswith('import os'), 'the script can read its own lines'
+print('14 denials; inputs, work, temporary files and allowed executable OK')
 `;
     const result = JSON.parse((await runTool('run_python', JSON.stringify({ code }), session)).text);
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.match(result.stdout, /13 denials/);
+    assert.match(result.stdout, /14 denials/);
     assert.doesNotMatch(JSON.stringify(result), /denied\.jsonl|SCLAW_SCRIPT_POLICY/);
     const ledger = readFileSync(path.join(session.dir, 'ledger.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
     const record = ledger.at(-1).deniedLog;
     const bytes = readFileSync(path.join(session.dir, record.path));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), record.sha256);
     const denied = bytes.toString().trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(denied.length, 13);
+    assert.equal(denied.length, 14);
     assert.deepEqual(denied.map(row => row.event), ['open', 'os.listdir', 'os.scandir', 'os.chdir', 'open', 'open', 'open',
-      'subprocess.Popen', 'subprocess.Popen', 'subprocess.Popen', 'subprocess.Popen', 'os.system', 'subprocess.Popen']);
+      'subprocess.Popen', 'subprocess.Popen', 'subprocess.Popen', 'subprocess.Popen', 'os.system', 'subprocess.Popen', 'subprocess.Popen']);
   }
 });

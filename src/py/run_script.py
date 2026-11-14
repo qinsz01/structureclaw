@@ -1,7 +1,7 @@
 """Install the script file-access policy before executing model-written code."""
 import json
 import os
-import shlex
+import re
 import sys
 import tempfile
 import types
@@ -36,6 +36,7 @@ def main():
                        'Framework64' if sys.maxsize > 2**32 else 'Framework', 'v4.0.30319') if os.name == 'nt' else None
     readable = roots([*policy['read'], sys.prefix, sys.base_prefix, temporary, clr])
     files = roots(policy['write'])
+    own = (canonical(script),)  # Tracebacks read the script's own lines.
 
     def inside(value, folders, directory=None):
         if isinstance(value, int) and directory is None:
@@ -51,7 +52,7 @@ def main():
             if event == 'open':
                 flags = args[2]
                 writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
-                allowed = inside(args[0], writable if writing else readable) or writing and canonical(args[0]) in files
+                allowed = inside(args[0], writable if writing else readable) or canonical(args[0]) in (files if writing else own)
             elif event in ('os.listdir', 'os.scandir', 'os.chdir'):
                 allowed = inside(args[0] if args[0] is not None else os.getcwd(), readable)
             elif event in ('os.remove', 'os.rmdir', 'os.mkdir', 'os.chmod', 'os.chown', 'os.utime', 'os.truncate'):
@@ -66,7 +67,7 @@ def main():
                 executable = args[1] if event == 'os.spawn' else args[0]
                 if event == 'subprocess.Popen' and executable is None:
                     command = args[1]
-                    executable = command[0] if isinstance(command, (list, tuple)) else shlex.split(command, posix=False)[0].strip('"')
+                    executable = command[0] if isinstance(command, (list, tuple)) else re.match(r'\s*("[^"]*"|\S+)', command).group(1).strip('"')
                 executable = os.fsdecode(executable)
                 name = os.path.basename(executable).lower()
                 if name in SHELLS or name.endswith(('.bat', '.cmd', '.ps1')) or name.startswith('python'):
