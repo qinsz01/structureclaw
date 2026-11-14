@@ -19,6 +19,8 @@ test('commercial codegen selects the designated vendor Python/docs and reports c
     const runtime = codegenRuntime(engine, env, 'win32');
     assert.equal(runtime.problem, undefined); assert.equal(runtime.python, python);
     assert.equal(runtime.docs, path.join(dir, engine.toLowerCase())); assert.equal(runtime.pythonPath, path.join(dir, 'official-sdk'));
+    assert.equal(runtime.root, dir);
+    assert.equal(codegenRuntime(engine, { ...env, [`SCLAW_CODEGEN_${engine}_ROOT`]: path.join(dir, 'install') }, 'win32').root, path.join(dir, 'install'));
     assert.match(codegenRuntime(engine, env, 'linux').problem!, /Windows/);
     assert.match(codegenRuntime(engine, { ...env, SCLAW_VENDOR_DOCS: '' }, 'win32').problem!, /official-docs/);
     assert.match(codegenRuntime(engine, { ...env, [`SCLAW_CODEGEN_${engine}_PYTHON`]: '' }, 'win32').problem!, /vendor Python/);

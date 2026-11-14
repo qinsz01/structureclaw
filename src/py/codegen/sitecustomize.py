@@ -9,6 +9,7 @@ import sys
 import types
 
 _log = os.environ.pop('SCLAW_OPS_LOG', None)
+_file = open(_log, 'a', encoding='utf8') if _log else None
 
 
 def _json(value):
@@ -38,8 +39,8 @@ def _wrap(name, function):
         finally:
             # Observation must not change a solver return value or exception, even on a logging failure.
             try:
-                with open(_log, 'a', encoding='utf8') as file:
-                    file.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + '\n')
+                _file.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + '\n')
+                _file.flush()
             except Exception:
                 pass
     return call

@@ -15,6 +15,8 @@ param(
   [string]$YjkPython = '',
   [string]$YjkVersion = '8.0.0',
   [string]$PkpmPython = '',
+  [string]$CodegenPkpmRoot = '',
+  [string]$CodegenYjkRoot = '',
   [string]$VendorDocs = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -45,10 +47,10 @@ if ($YjkRoot) {
 $disableArgs = @()
 if ($env:SCLAW_DISABLE) { $disableArgs = @('--disable', $env:SCLAW_DISABLE) }
 $variant = if ($env:SCLAW_VARIANT) { $env:SCLAW_VARIANT } else { 'structureclaw' }
-if ($variant -eq 'codegen') {
-  if ($PkpmPython) { $env:SCLAW_CODEGEN_PKPM_PYTHON = $PkpmPython }
-  if ($YjkPython) { $env:SCLAW_CODEGEN_YJK_PYTHON = $YjkPython }
-  if ($VendorDocs) { $env:SCLAW_VENDOR_DOCS = $VendorDocs }
-}
+if ($PkpmPython) { $env:SCLAW_CODEGEN_PKPM_PYTHON = $PkpmPython }
+if ($YjkPython) { $env:SCLAW_CODEGEN_YJK_PYTHON = $YjkPython }
+if ($CodegenPkpmRoot) { $env:SCLAW_CODEGEN_PKPM_ROOT = $CodegenPkpmRoot }
+if ($CodegenYjkRoot) { $env:SCLAW_CODEGEN_YJK_ROOT = $CodegenYjkRoot }
+if ($VendorDocs) { $env:SCLAW_VENDOR_DOCS = $VendorDocs }
 & node (Join-Path $Root 'node_modules\tsx\dist\cli.mjs') (Join-Path $Root 'src\cli.ts') $Case --out (Join-Path $caseOut 'session') --variant $variant @disableArgs
 exit $LASTEXITCODE
