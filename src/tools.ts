@@ -325,10 +325,12 @@ async function runScript(code: string, timeoutS: number, session: Session): Prom
     child.on('close', exitCode => { clearTimeout(timer); resolve({ exitCode, stdout, stderr, timedOut }); });
   });
   server.close();
-  writeFileSync(path.join(scripts, `${name}.out.txt`), `${outcome.stdout}\n--- stderr ---\n${outcome.stderr}`);
+  const output = `${outcome.stdout}\n--- stderr ---\n${outcome.stderr}`;
+  writeFileSync(path.join(scripts, `${name}.out.txt`), output);
   const runs = [...session.runs.keys()].filter(id => !before.runs.has(id));
   const versions = session.versions.slice(before.versions).map(item => item.version);
   session.ledger.add('script', { file: `scripts/${name}.py`, sha256: createHash('sha256').update(code).digest('hex'), exitCode: outcome.exitCode,
+    python: runtime.python, outputLog: { path: `scripts/${name}.out.txt`, sha256: createHash('sha256').update(output).digest('hex') },
     ...(opsLog ? { opsLog: { path: `scripts/${name}.ops.jsonl`, sha256: createHash('sha256').update(readFileSync(opsLog)).digest('hex') } } : {}),
     timedOut: outcome.timedOut, durationMs: Date.now() - started, runs, modelVersions: versions, queries: session.queries.length - before.queries });
   return { exitCode: outcome.exitCode, timedOut: outcome.timedOut, seconds: (Date.now() - started) / 1000, runs, modelVersions: versions,

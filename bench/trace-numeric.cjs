@@ -31,7 +31,7 @@ function traceReported(answer, sources) {
   return { status: 'measured', numbers: rows.length, traced, rate: rows.length ? traced / rows.length : null, rows };
 }
 function traceTurn(session, turn, answer, engine) {
-  if (/^(PKPM|YJK)$/i.test(engine ?? '')) return { status: 'unmeasurable', reason: 'Commercial interface calls are not captured', rate: null };
+  const commercial = /^(PKPM|YJK)$/i.test(engine ?? '');
   const ledgerFile = path.join(session, 'ledger.jsonl');
   if (!fs.existsSync(ledgerFile)) return { status: 'unmeasurable', reason: 'No session ledger', rate: null };
   const ledger = readLines(ledgerFile), deliveries = ledger.filter(row => row.kind === 'delivery');
@@ -40,9 +40,25 @@ function traceTurn(session, turn, answer, engine) {
   const current = ledger.filter(row => row.seq < end.seq);
   const settingsFile = path.join(session, 'settings.json');
   const variant = fs.existsSync(settingsFile) ? JSON.parse(fs.readFileSync(settingsFile, 'utf8')).variant ?? 'structureclaw' : 'structureclaw';
+  if (commercial && variant !== 'codegen') return { status: 'unmeasurable', reason: 'Commercial interface calls are not captured', rate: null };
   const sources = [];
   if (variant === 'codegen') {
     const scripts = current.filter(row => row.kind === 'script');
+    if (commercial) {
+      for (const script of scripts) {
+        const output = script.outputLog?.path ?? script.file?.replace(/\.py$/, '.out.txt');
+        if (!output || !fs.existsSync(path.join(session, output))) return { status: 'unmeasurable', reason: 'No script output recording', rate: null };
+        const bytes = fs.readFileSync(path.join(session, output));
+        if (script.outputLog && crypto.createHash('sha256').update(bytes).digest('hex') !== script.outputLog.sha256) throw Error(`Script output hash mismatch: ${output}`);
+        const text = bytes.toString('utf8'), boundary = text.lastIndexOf('\n--- stderr ---\n');
+        if (boundary < 0) return { status: 'unmeasurable', reason: 'No stdout boundary', rate: null };
+        for (const [index, token] of [...text.slice(0, boundary).matchAll(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g)].entries()) {
+          const value = Number(token[0]);
+          if (finite(value)) sources.push({ value, pointer: `/${index}`, source: output });
+        }
+      }
+      return { variant, ...traceReported(answer, sources) };
+    }
     if (scripts.some(row => !row.opsLog)) return { status: 'unmeasurable', reason: 'Script predates OpenSees call recording', rate: null };
     for (const script of scripts) {
       const bytes = fs.readFileSync(path.join(session, script.opsLog.path));

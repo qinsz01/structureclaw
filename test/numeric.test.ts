@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { Session } from '../src/session.ts';
 const require = createRequire(import.meta.url);
 const { evaluateReported, compareOfficial } = require('../bench/grade-numeric.cjs');
 const bench = process.env.SCLAW_BENCH_REPO ?? path.resolve(import.meta.dirname, '../../02structureclaw-bench');
@@ -59,4 +63,34 @@ test('global agreement separates early physical rejection from a numerical repor
       detail: row.caseId === 'physics' ? 'No physically correct executed combination:SERVICE' : 'Reported location/selection is not globally governing' }] } })) });
   assert.equal(result.verdict.agreements, 3); assert.equal(result.compared, 2); assert.equal(result.rate, 1);
   assert.equal(result.notEvaluated.length, 1); assert.equal(result.notEvaluated[0].caseId, 'physics');
+});
+
+test('commercial numeric CLI requires both correct values and script stdout evidence', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sclaw-commercial-grade-'));
+  try {
+    const edition = path.join(dir, 'edition'), sessionDir = path.join(dir, 'collection/cases/vendor/session');
+    mkdirSync(edition, { recursive: true });
+    const session = new Session(sessionDir, '', new Set(), 'codegen');
+    writeFileSync(path.join(sessionDir, 'settings.json'), JSON.stringify({ variant: 'codegen' }));
+    mkdirSync(path.join(sessionDir, 'scripts'));
+    const turn = path.join(sessionDir, 'turns/t1'); mkdirSync(turn, { recursive: true });
+    writeFileSync(path.join(turn, 'answer.json'), JSON.stringify({ quantities: [answer.quantities[0]] }));
+    session.ledger.add('script', { file: 'scripts/001.py' });
+    session.ledger.add('delivery', { turn: 't1' });
+    writeFileSync(path.join(edition, 'manifest.json'), JSON.stringify({ cases: [{ id: 'vendor', family: 'STD', turns: [{ id: 't1' }] }] }));
+    for (const engine of ['PKPM', 'YJK']) {
+      const reference = JSON.stringify({ kind: 'static', engine, requests: [requests[0]] });
+      writeFileSync(path.join(edition, 'reference.json'), reference);
+      writeFileSync(path.join(edition, 'reference-map.json'), JSON.stringify({ 'vendor/t1': { path: 'reference.json', sha256: createHash('sha256').update(reference).digest('hex') } }));
+      for (const traced of [true, false]) {
+        writeFileSync(path.join(sessionDir, 'scripts/001.out.txt'), `${traced ? '-0.001' : 'no response'}\n--- stderr ---\n-0.001`);
+        const output = path.join(dir, `${engine}-${traced}`);
+        require('../bench/grade-numeric.cjs').main([path.join(dir, 'collection'), edition, edition, bench, output]);
+        const row = JSON.parse(readFileSync(path.join(output, 'grading.json'), 'utf8')).rows[0];
+        assert.equal(row.reportedResponsePassed, true);
+        assert.equal(row.passed, traced); assert.equal(row.traceability.rate, traced ? 1 : 0);
+        if (!traced) assert.deepEqual(row.failures, ['Untraceable number /quantities/0/value: -1']);
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Session } from '../src/session.ts';
@@ -85,5 +85,41 @@ test('both groups use signed equality, allowed scale factors and 4–15 signific
     assert.equal(traceTurn(dir, 't1', [-4.567891, -.004568], 'OpenSees').rate, 1);
     assert.equal(traceTurn(dir, 't1', [123], 'OpenSees').rate, 0);
     assert.equal(traceTurn(dir, 't1', [1], 'YJK').status, 'unmeasurable');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test('commercial codegen traces only stdout delivered so far and requires traceability to pass', () => {
+  const { requireCommercialTrace } = require('../bench/grade-numeric.cjs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'sclaw-vendor-trace-'));
+  try {
+    const session = new Session(dir, '', new Set(), 'codegen');
+    writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ variant: 'codegen' }));
+    mkdirSync(path.join(dir, 'scripts'));
+    writeFileSync(path.join(dir, 'scripts/001.out.txt'), '-0.004567891234567 0\n--- stderr ---\n987654321');
+    session.ledger.add('script', { file: 'scripts/001.py' });
+    session.ledger.add('delivery', { turn: 't1' });
+    writeFileSync(path.join(dir, 'scripts/002.out.txt'), '987654321\n--- stderr ---\n');
+    session.ledger.add('script', { file: 'scripts/002.py' });
+    session.ledger.add('delivery', { turn: 't2' });
+    const numeric = { status: 'passed', passed: true, failures: [] };
+    for (const engine of ['PKPM', 'YJK']) {
+      const trace = traceTurn(dir, 't1', [-4.567891, -.004568, 0], engine);
+      assert.equal(trace.rate, 1);
+      assert.equal(requireCommercialTrace(numeric, 'codegen', engine, trace).passed, true);
+      const missing = traceTurn(dir, 't1', [987654321, 4.567891], engine);
+      assert.equal(missing.traced, 0);
+      const failed = requireCommercialTrace(numeric, 'codegen', engine, missing);
+      assert.equal(failed.passed, false); assert.equal(failed.status, 'failed');
+      assert.deepEqual(failed.failures, ['Untraceable number /0: 987654321', 'Untraceable number /1: 4.567891']);
+      assert.equal(traceTurn(dir, 't2', [987654321], engine).rate, 1);
+      assert.equal(requireCommercialTrace(numeric, 'structureclaw', engine, missing).passed, true);
+      assert.equal(requireCommercialTrace(numeric, 'codegen', 'OpenSees', missing).passed, true);
+      assert.equal(requireCommercialTrace({ ...numeric, status: 'failed', passed: false }, 'codegen', engine, trace).passed, false);
+    }
+    unlinkSync(path.join(dir, 'scripts/001.out.txt'));
+    const old = traceTurn(dir, 't1', [1], 'YJK');
+    assert.equal(old.status, 'unmeasurable');
+    assert.equal(requireCommercialTrace(numeric, 'codegen', 'YJK', old).passed, false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

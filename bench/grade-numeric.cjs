@@ -132,6 +132,14 @@ function compareOfficial(rows, official) {
   return { compared, agreements, rate: compared ? agreements / compared : null, disagreements, notEvaluated, verdict };
 }
 
+function requireCommercialTrace(grade, variant, engine, trace) {
+  if (variant !== 'codegen' || !/^(PKPM|YJK)$/i.test(engine ?? '') || ['unsupported', 'blocked_configuration', 'ungradable_reference'].includes(grade.status)) return grade;
+  const failures = trace.status === 'measured'
+    ? trace.rows.filter(row => !row.traced).map(row => `Untraceable number ${row.pointer}: ${row.value}`)
+    : [`Numeric traceability unavailable: ${trace.reason}`];
+  return failures.length ? { ...grade, status: 'failed', passed: false, failures: [...grade.failures, ...failures] } : grade;
+}
+
 function main(args) {
   const index = args.indexOf('--standards');
   const standardsFile = index < 0 ? undefined : path.resolve(args.splice(index, 2)[1]);
@@ -175,6 +183,7 @@ function main(args) {
       const traceability = traceTurn(session, turn.id, answer, ref.engine);
       const settingsFile = path.join(session, 'settings.json');
       const variant = fs.existsSync(settingsFile) ? read(settingsFile).variant ?? 'structureclaw' : 'structureclaw';
+      grade = requireCommercialTrace(grade, variant, ref.engine, traceability);
       rows.push({ variant, traceability, caseId: entry.id, turnId: turn.id, family: entry.family, engine: ref.engine, referenceKind: ref.kind, ...grade });
     }
   }
@@ -196,5 +205,5 @@ function main(args) {
   console.log(JSON.stringify({ ...summary, ...(agreement ? { agreement } : {}) }));
 }
 
-module.exports = { evaluateReported, compareOfficial, main };
+module.exports = { evaluateReported, compareOfficial, requireCommercialTrace, main };
 if (require.main === module) main(process.argv.slice(2));
