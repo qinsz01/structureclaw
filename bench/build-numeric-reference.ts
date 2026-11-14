@@ -43,21 +43,32 @@ for (const entry of JSON.parse(manifestBytes.toString()).cases) for (const turn 
   if (ref.engine !== 'OpenSees') throw Error(`L3/L4 native truth requires OpenSees: ${key}`);
   const designs = ref.kind === 'analysis' ? [null] : ref.truths;
   const variants: Json = {};
+  const solved = new Map<string, Json>();
   for (const truth of designs) {
     const models = truth ? judge.selectedModels(ref, truth) : Object.fromEntries(ref.scenarios.map((s: Json) => [s.id, s.model]));
     const groups: Json = {}, jobs = [];
     for (const [role, model] of Object.entries(models)) {
+      const selections = truth ? ref.requirements[role + 'Selections'] : ref.scenarios.find((s: Json) => s.id === role).selections;
+      // Catalogue choices can issue the same native model and selections more than once.
+      const key = sha(JSON.stringify([model, selections]));
+      const previous = solved.get(key);
+      if (previous) {
+        groups[role] = [previous.jobId];
+        jobs.push(previous);
+        continue;
+      }
       const normalized = await validateModel(model as Json);
       if (!normalized.valid) throw Error(normalized.errors.join('; '));
-      const selections = truth ? ref.requirements[role + 'Selections'] : ref.scenarios.find((s: Json) => s.id === role).selections;
       const digest = sha(JSON.stringify([descriptor.sha256, truth?.id, role]));
       const runId = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
       const archive = await runAnalysis(normalized.model, ENGINES.opensees, 'static', {}, selections.map((s: Json) => ({ ...s, key: `${s.kind}:${s.id}` })), runId);
       if (!archive.success) throw Error(`Reference engine failed: ${key}/${role}: ${JSON.stringify(archive.results)}`);
       writeFileSync(path.join(output, `${runId}.json`), JSON.stringify(archive));
       groups[role] = [runId];
-      jobs.push(stable({ jobId: runId, engine: 'OpenSees', verified: true,
-        state: { model: normalized.model, analysisResult: archiveToRun(archive) } }));
+      const job = stable({ jobId: runId, engine: 'OpenSees', verified: true,
+        state: { model: normalized.model, analysisResult: archiveToRun(archive) } });
+      solved.set(key, job);
+      jobs.push(job);
     }
     const chosen = truth ? { ...ref, optimalDesigns: [truth.id] } : ref;
     const answer = judge.oracleAnswer(chosen, jobs, groups);
