@@ -4,7 +4,9 @@ import type { Message } from '../src/llm.ts';
 import { cantilever } from './fixtures.ts';
 
 export const TEST_KEY = 'fake-key-for-web-tests';
-export function createFakeLlm(beforeReply?: (messages: Message[], body: Record<string, unknown>, authorization: string | undefined) => Promise<void>) {
+type ScriptedReply = { tool: string; args: object } | { answer: string };
+export function createFakeLlm(beforeReply?: (messages: Message[], body: Record<string, unknown>, authorization: string | undefined) => Promise<void>,
+  reply?: (messages: Message[], body: Record<string, unknown>) => Promise<ScriptedReply>) {
   return createServer(async (request, response) => {
     try {
       let body = '';
@@ -25,7 +27,11 @@ export function createFakeLlm(beforeReply?: (messages: Message[], body: Record<s
         event({ tool_calls: [{ index: 0, id: `call_${name}`, type: 'function', function: { name, arguments: argumentsText.slice(0, half) } }] });
         event({ tool_calls: [{ index: 0, function: { arguments: argumentsText.slice(half) } }] }, 'tool_calls');
       };
-      if (last.role === 'user' && /Solve|Analyze/.test(text)) {
+      if (reply) {
+        const next = await reply(messages, payload);
+        if ('tool' in next) tool(next.tool, next.args);
+        else event({ content: next.answer }, 'stop');
+      } else if (last.role === 'user' && /Solve|Analyze/.test(text)) {
         tool('read_input', { name: text.match(/attachments\/[^\s,]+\.json/)?.[0] ?? 'input.json' });
       } else if (last.role === 'tool') {
         const output = JSON.parse(text);
