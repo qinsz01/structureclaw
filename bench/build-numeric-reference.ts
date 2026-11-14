@@ -45,12 +45,18 @@ for (const entry of JSON.parse(manifestBytes.toString()).cases) for (const turn 
   const variants: Json = {};
   const solved = new Map<string, Json>();
   for (const truth of designs) {
+    // The frozen judge rejects every report for a design outside this set.
+    const accepted = ref.optimalDesigns?.length ? ref.optimalDesigns : ref.leastViolationDesigns;
+    if (truth && !accepted.includes(truth.id)) {
+      variants[truth.id] = { answer: { design: truth.choice }, jobs: [], groups: {}, rejectedDesign: true };
+      continue;
+    }
     const models = truth ? judge.selectedModels(ref, truth) : Object.fromEntries(ref.scenarios.map((s: Json) => [s.id, s.model]));
     const groups: Json = {}, jobs = [];
     for (const [role, model] of Object.entries(models)) {
       const selections = truth ? ref.requirements[role + 'Selections'] : ref.scenarios.find((s: Json) => s.id === role).selections;
       // Catalogue choices can issue the same native model and selections more than once.
-      const key = sha(JSON.stringify([model, selections]));
+      const key = sha(JSON.stringify([role, model, selections]));
       const previous = solved.get(key);
       if (previous) {
         groups[role] = [previous.jobId];
@@ -77,7 +83,7 @@ for (const entry of JSON.parse(manifestBytes.toString()).cases) for (const turn 
     variants[truth?.id ?? 'analysis'] = { answer, jobs, groups };
   }
   const filename = `${entry.id}-${turn.id}.json`;
-  const fixedBytes = JSON.stringify(stable({ referenceSha256: descriptor.sha256, variants }), null, 2) + '\n';
+  const fixedBytes = JSON.stringify(stable({ referenceSha256: descriptor.sha256, variants })) + '\n';
   writeFileSync(path.join(output, filename), fixedBytes, { flag: 'wx' });
   rows[key] = { referenceSha256: descriptor.sha256, path: filename, sha256: sha(fixedBytes) };
   console.log(`${key}: ${designs.length} native reference variant(s)`);
