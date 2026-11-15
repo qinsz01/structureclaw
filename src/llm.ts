@@ -16,11 +16,13 @@ export interface LlmConfig {
 }
 
 export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
-export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
+// Gemini attaches thought signatures to tool calls in extra_content and requires them back.
+export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string }; extra_content?: unknown }
 export interface ToolSpec { type: 'function'; function: { name: string; description: string; parameters: object } }
+// Providers with interleaved thinking (Kimi, DeepSeek, GLM) expect the reasoning back with the reply it led to.
 export type Message =
   | { role: 'system' | 'user'; content: string | ContentPart[] }
-  | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
+  | { role: 'assistant'; content: string | null; reasoning_content?: string; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 
 export interface Completion {
@@ -131,6 +133,7 @@ function absorb(out: Completion, event: any) {
     if (part.id) call.id = part.id;
     if (part.function?.name) call.function.name += part.function.name;
     if (part.function?.arguments) call.function.arguments += part.function.arguments;
+    if (part.extra_content) call.extra_content = part.extra_content;
   }
   if (choice.finish_reason) out.finishReason = choice.finish_reason;
 }

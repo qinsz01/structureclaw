@@ -40,6 +40,30 @@ test('an optional progress observer leaves the agent behavior unchanged', async 
   ]);
 });
 
+test('reasoning and tool-call signatures go back to the provider with the reply they belong to', async t => {
+  const requests: any[] = [];
+  const provider = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const input = JSON.parse(body);
+    requests.push(input);
+    const tool = input.messages.at(-1).role === 'user';
+    const delta = tool ? { reasoning_content: 'Need the results note.', tool_calls: [{ index: 0, id: 'read-note', type: 'function',
+      function: { name: 'read_reference', arguments: JSON.stringify({ topic: 'results' }) }, extra_content: { google: { thought_signature: 'sig' } } }] } : { content: 'Ready.' };
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.end(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: tool ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`);
+  });
+  await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>(resolve => provider.close(() => resolve())));
+  const dir = mkdtempSync(path.join(tmpdir(), 'sclaw-echo-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const llm = { baseUrl: `http://127.0.0.1:${(provider.address() as { port: number }).port}`, apiKey: 'fake', model: 'fake' };
+  await runTurn(new Session(dir, 'Test prompt'), llm, 'Read a reference.');
+  const assistant = requests[1].messages.find((message: any) => message.role === 'assistant');
+  assert.equal(assistant.reasoning_content, 'Need the results note.');
+  assert.deepEqual(assistant.tool_calls[0].extra_content, { google: { thought_signature: 'sig' } });
+});
+
 test('reasoning and notes beside tool calls are reported, the answer text is not', async t => {
   const provider = createServer(async (request, response) => {
     let body = '';

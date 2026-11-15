@@ -25,7 +25,8 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
     retrying = false;
     llmCalls++;
     reply.toolCalls.forEach((call, index) => { call.id ||= `call_${llmCalls}_${index}`; });
-    session.messages.push({ role: 'assistant', content: reply.content || null, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls } : {}) });
+    session.messages.push({ role: 'assistant', content: reply.content || null, ...(reply.reasoning ? { reasoning_content: reply.reasoning } : {}),
+      ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls } : {}) });
     // Text beside tool calls is a working note; text without them is the answer, shown on its own.
     const note = reply.toolCalls.length ? reply.content : '';
     if (reply.reasoning || note) onEvent?.({ type: 'thought', call: llmCalls, reasoning: reply.reasoning, text: note });
@@ -73,7 +74,7 @@ export async function runTurn(session: Session, llm: LlmConfig, userText: string
   session.messages.push({ role: 'user', content: 'The call budget for this turn is used up. Give your final answer now from the results you already have.' });
   onEvent?.({ type: 'model_start', call: llmCalls + 1 });
   const reply = await complete(llm, session.messages, [], session.log);
-  session.messages.push({ role: 'assistant', content: reply.content });
+  session.messages.push({ role: 'assistant', content: reply.content, ...(reply.reasoning ? { reasoning_content: reply.reasoning } : {}) });
   if (reply.reasoning) onEvent?.({ type: 'thought', call: llmCalls + 1, reasoning: reply.reasoning, text: '' });
   return finish(session, reply.content, llmCalls + 1, toolCalls, true);
 }
