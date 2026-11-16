@@ -29,3 +29,10 @@ test('cantilever tip deflection and root forces match the closed form', async ()
   const shear = readValue(cantilever, result, { kind: 'member', id: 'e1', positionM: 3, side: 'left' }, 'V3');
   assert.ok(Math.abs(Math.abs(shear.value) - 10) < 1e-9, `V3 = ${shear.value}`);
 });
+
+test('an omitted unit_system takes the schema default SI for member results', async () => {
+  const { unit_system: _units, ...model } = cantilever;
+  const archive = await runAnalysis(model, 'builtin-opensees', 'static', {}, selectionsFor(model), '00000000-0000-4000-8000-000000000002');
+  const moment = readValue(model, archive.results['case:P'], { kind: 'member', id: 'e1', positionM: 0, side: 'right' }, 'M2');
+  assert.ok(Math.abs(Math.abs(moment.value) - 30) < 1e-9, `M2 = ${moment.value}`);
+});

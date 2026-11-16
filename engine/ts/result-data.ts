@@ -6,6 +6,9 @@ import { nativeRigidMember } from './native-rigid-offsets.js';
 import { withRecoveredStaticEnvelope } from './response-envelope.js';
 import { memberGlobalPoint, withGlobalResultLocations } from './result-locations.js';
 
+/** The schema defaults an omitted unit_system to SI. */
+const schemaUnits = (model: ModelRecord): ModelRecord => model.unit_system === undefined ? { ...model, unit_system: 'SI' } : model;
+
 function recoveryModel(model: ModelRecord): model is ModelRecord & RecoveryModel {
   return model.unit_system === 'SI' && isRecord(model.coordinate_system)
     && ['nodes', 'elements', 'materials', 'sections', 'load_cases'].every((key) => Array.isArray(model[key]));
@@ -159,6 +162,7 @@ function nativeMemberData(model: RecoveryModel, data: ModelRecord, factors?: Rec
 
 /** The immutable run stores the same responses consumed by queries, plots and reports. */
 export function enrichResultData(model: ModelRecord, result: ModelRecord, selection: ModelRecord): ModelRecord {
+  model = schemaUnits(model);
   return withGlobalResultLocations(model, recoverResultData(model, result, selection));
 }
 
@@ -181,6 +185,7 @@ function recoverResultData(model: ModelRecord, result: ModelRecord, selection: M
 }
 
 export function queryPhysicalResponse(model: ModelRecord, result: ModelRecord, elementId: string, positionM: number, side: 'left' | 'right') {
+  model = schemaUnits(model);
   if (!recoveryModel(model)) throw new Error('RESULT_MODEL_SNAPSHOT_REQUIRED');
   if (result.success === false) throw new Error('RESULT_UNAVAILABLE');
   // An unknown ID is reported as such (the tool error lists the model's member IDs), not as an invalid position.
