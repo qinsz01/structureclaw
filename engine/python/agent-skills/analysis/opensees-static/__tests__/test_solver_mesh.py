@@ -159,6 +159,58 @@ def test_piecewise_linear_member_load_is_integrated_exactly():
     assert result['reactions']['A']['my'] == pytest.approx(-144)
 
 
+@pytest.mark.parametrize('points,start,end,force,moment', [
+    ([{'position':0,'wz':0},{'position':1,'wz':-10}], 0, 3, 15, -30),
+    ([{'position':.25,'wz':0},{'position':.5,'wz':-10},{'position':.75,'wz':0}], .75, 2.25, 7.5, -11.25),
+])
+def test_documented_pwl_reaction_equals_load_integral(points, start, end, force, moment):
+    result = solve(beam(span=3, cantilever=True, loads=[{
+        'type':'distributed', 'element':'member', 'distribution':'piecewise_linear',
+        'start':start, 'end':end, 'points':points}]))
+    assert result['reactions']['A']['fz'] == pytest.approx(force)
+    assert result['reactions']['A']['my'] == pytest.approx(moment)
+
+
+@pytest.mark.parametrize('patch', [
+    {'distribution':None}, {'distribution':'uniform'}, {'distribution':'linear'},
+    {'points':None}, {'points':[]}, {'points':[{'position':0,'wz':0}]},
+    {'points':[{'x':0,'wz':0},{'x':1,'wz':-10}]},
+    {'points':[{'position':0,'x':0,'wz':0},{'position':1,'wz':-10}]},
+    {'points':[{'position':0,'fz':0},{'position':1,'wz':-10}]},
+    {'points':[{'position':0},{'position':1,'wz':-10}]},
+    {'points':[{'position':0,'wz':0},{'position':1,'wz':float('nan')}]},
+    {'points':[{'position':0,'wz':0},{'position':3,'wz':-10}]},
+    {'points':[{'position':1,'wz':0},{'position':0,'wz':-10}]},
+    {'points':[{'position':0,'wz':0},{'position':0,'wz':-10}]},
+    {'type':'nodal', 'node':'B', 'element':None}, {'wz_start':0, 'wz_end':-10},
+])
+def test_invalid_pwl_fails_at_schema_and_direct_solver_boundary(patch):
+    load = {'type':'distributed','element':'member','distribution':'piecewise_linear',
+            'points':[{'position':0,'wz':0},{'position':1,'wz':-10}], **patch}
+    if patch.get('distribution', 'present') is None:
+        del load['distribution']
+    with pytest.raises(ValueError, match='piecewise_linear'):
+        beam(loads=[load])
+    model = beam()
+    model.load_cases[0].loads = [load]
+    with pytest.raises(ValueError, match='piecewise_linear'):
+        solve(model)
+
+
+@pytest.mark.parametrize('load', [
+    {'type':'nodal','node':'B','fz':-10,'position':1},
+    {'type':'point','element':'member','position':1,'fz':-10,'start':0},
+    {'type':'distributed','element':'member','wz_start':0,'wz_end':-10},
+    {'type':'nodal','node':'B','value':-10},
+    {'type':'nodal','node':'B','q':-10},
+    {'type':'nodal','node':'B','uz':-.01},
+    {'type':'settlement','node':'B','uz':-.01,'fz':-10},
+])
+def test_ignored_load_position_and_endpoint_aliases_are_rejected(load):
+    with pytest.raises(ValueError, match='Unsupported load fields'):
+        beam(loads=[load])
+
+
 def test_prescribed_support_settlement_is_not_discarded():
     result = solve(beam(loads=[{'type':'displacement','node':'B','uz':-.01}]))
     assert result['displacements']['B']['uz'] == pytest.approx(-.01)

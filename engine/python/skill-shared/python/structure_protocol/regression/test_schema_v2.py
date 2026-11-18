@@ -636,7 +636,7 @@ class TestCrossReferenceValidation:
         {'type': 'point', 'element_id': 'e1', 'position': '0.5', 'fz': -1},
         {'type': 'distributed', 'element': 'e1', 'start': 0.1, 'end': 0.8, 'wz': -1},
         {'element_id': 'e1', 'wz': -1},
-        {'type': 'distributed', 'element': 'e1', 'points': [
+        {'type': 'distributed', 'element': 'e1', 'distribution': 'piecewise_linear', 'points': [
             {'position': 0, 'wz': 0, 'unit': 'kN/m'},
             {'position': 1, 'wz': -1, 'units': {'position': 'm', 'distributed': 'kN/m'}},
         ]},

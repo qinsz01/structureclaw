@@ -563,6 +563,11 @@ class LoadCaseV2(BaseModel):
                 "Nodal: type=nodal, node, fx/fy/fz (kN), mx/my/mz (kN*m). "
                 "Member point: type=point, element, position (m from i end), fx/fy/fz/mx/my/mz. "
                 "Member line: type=distributed, element, wx/wy/wz (kN/m), optional start/end (m). "
+                'Piecewise line: distribution="piecewise_linear", points=[{"position":0,"wz":0},'
+                '{"position":1,"wz":-10}]. Point position is a fraction (0..1) of the FULL member '
+                'length, not metres or a fraction of start/end; points must increase strictly and '
+                'cover start/end (default full member). Each point uses signed wx/wy/wz in kN/m; '
+                'omitted components are zero. Do not use x or wz_start/wz_end. '
                 "Target exactly one node or element; keep signed components. "
                 "节点荷载指定node；跨内集中力指定element和position；线载指定element和起止位置。"
             ),
@@ -572,6 +577,15 @@ class LoadCaseV2(BaseModel):
                 "node": {"type": "string", "minLength": 1},
                 "element": {"type": "string", "minLength": 1},
                 "reference_frame": {"enum": ["global", "element-local"]},
+                "distribution": {"enum": ["uniform", "piecewise_linear"], "description": "Required as piecewise_linear whenever points are supplied / 有 points 时必须指定 piecewise_linear"},
+                "points": {"type": "array", "minItems": 2, "description": "Strictly increasing full-member fractions; start/end remain metres / position 为全杆长比例，start/end 仍为米", "items": {
+                    "type": "object", "required": ["position"], "additionalProperties": False,
+                    "anyOf": [{"required": [k]} for k in ("wx", "wy", "wz")],
+                    "properties": {"position": {"type": "number", "minimum": 0, "maximum": 1},
+                                   "unit": {"const": "kN/m"}, "units": {"type": "object"},
+                                   **{key: {"type": "string"} for name in ("force", "moment", "distributed", "length", "position", "displacement", "rotation") for key in (name + "_unit", name + "Unit")},
+                                   **{k: {"type": "number", "x-unit": "kN/m"} for k in ("wx", "wy", "wz")}},
+                }},
                 **{key: {"type": "number", "x-unit": unit} for key, unit in {
                     "fx": "kN", "fy": "kN", "fz": "kN", "mx": "kN*m", "my": "kN*m", "mz": "kN*m",
                     "wx": "kN/m", "wy": "kN/m", "wz": "kN/m", "position": "m", "start": "m", "end": "m",
