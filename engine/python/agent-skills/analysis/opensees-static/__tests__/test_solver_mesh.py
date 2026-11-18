@@ -211,6 +211,35 @@ def test_ignored_load_position_and_endpoint_aliases_are_rejected(load):
         beam(loads=[load])
 
 
+@pytest.mark.parametrize('load', [
+    {'type':'distributed','element':'member','qz':-10},
+    {'type':'nodal','node':'B','f_z':-10},
+    {'type':'point','element':'member','position':1,'q':-10},
+    {'type':'distributed','element':'member','direction':'z','wz':-10,'wy':-5},
+    {'type':'distributed','element':'member','direction':'y','wy':-10,'wz':-5},
+    {'type':'distributed','element':'member','direction':'x','wx':-10,'wz':-5},
+    {'type':'distributed','element':'member','distribution':'piecewise_linear','wz':-99,
+     'points':[{'position':0,'wz':0},{'position':1,'wz':-10}]},
+])
+def test_unknown_and_overridden_components_fail_before_the_solver(load):
+    with pytest.raises(ValueError, match='Unknown load fields|would be ignored|Unsupported load fields'):
+        beam(dimension='3d', loads=[load])
+    model = beam(dimension='3d')
+    model.load_cases[0].loads = [load]
+    with pytest.raises(ValueError, match='Unknown load fields|would be ignored|Unsupported load fields'):
+        solve(model)
+
+
+def test_uniform_vector_and_legacy_axial_component_are_preserved():
+    loads = [{'type':'distributed','element':'member','wx':-2,'wy':-5,'wz':-10},
+             {'type':'distributed','element':'member','direction':'z','wx':-2,'wz':-10}]
+    for load in loads:
+        result = solve(beam(span=3, dimension='3d', cantilever=True, loads=[load]))
+        assert result['reactions']['A']['fx'] == pytest.approx(6)
+        assert result['reactions']['A']['fy'] == pytest.approx(15 if 'wy' in load else 0)
+        assert result['reactions']['A']['fz'] == pytest.approx(30)
+
+
 def test_prescribed_support_settlement_is_not_discarded():
     result = solve(beam(loads=[{'type':'displacement','node':'B','uz':-.01}]))
     assert result['displacements']['B']['uz'] == pytest.approx(-.01)

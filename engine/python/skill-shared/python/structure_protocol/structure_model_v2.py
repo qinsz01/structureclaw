@@ -568,6 +568,8 @@ class LoadCaseV2(BaseModel):
                 'length, not metres or a fraction of start/end; points must increase strictly and '
                 'cover start/end (default full member). Each point uses signed wx/wy/wz in kN/m; '
                 'omitted components are zero. Do not use x or wz_start/wz_end. '
+                'Unknown load fields are rejected; metadata belongs in source, description, extra or metadata. '
+                'For PWL put all intensities in points, without scalar or directional aliases. '
                 "Target exactly one node or element; keep signed components. "
                 "节点荷载指定node；跨内集中力指定element和position；线载指定element和起止位置。"
             ),

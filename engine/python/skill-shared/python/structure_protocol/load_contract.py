@@ -34,6 +34,21 @@ def _validate_load_profile(load, kind):
               'points=[{"position":0,"wz":0},{"position":1,"wz":-10}]; '
               'point position is a fraction of the full member length (0..1), '
               'wx/wy/wz are signed kN/m; start/end are metres.')
+    unit_fields = {'unit', 'units'} | {key for name in ('force', 'moment', 'distributed', 'length', 'position', 'displacement', 'rotation')
+                                     for key in (name + '_unit', name + 'Unit')}
+    known = {'id', 'type', 'node', 'nodeId', 'node_id', 'element', 'elementId', 'element_id',
+             'reference_frame', 'source', 'description', 'extra', 'metadata', 'direction', 'axis',
+             'q', 'w', 'value', 'magnitude', 'forces', 'position', 'start', 'end', 'distribution', 'points',
+             'fx', 'fy', 'fz', 'mx', 'my', 'mz', 'wx', 'wy', 'wz', 'ux', 'uy', 'uz', 'rx', 'ry', 'rz',
+             'Fx', 'Fy', 'Fz', 'Mx', 'My', 'Mz', 'momentX', 'momentY', 'momentZ',
+             'wx_start', 'wx_end', 'wy_start', 'wy_end', 'wz_start', 'wz_end'} | unit_fields
+    if load.get('source') in ('story_floor_loads', 'storyFloorLoad'):
+        # Existing generated floor-load provenance, not alternative intensities.
+        known |= {'load_kind', 'profile', 'panel', 'tributarySegmentLength', 'elementLength', 'story'}
+    unknown = load.keys() - known
+    if unknown:
+        raise ValueError('Unknown load fields: ' + ', '.join(sorted(unknown)) +
+                         '. Use wx/wy/wz for member line loads, fx/fy/fz/mx/my/mz for point or nodal loads. ' + syntax)
     if 'points' in load and load.get('distribution') != 'piecewise_linear':
         raise ValueError('Load points require distribution="piecewise_linear". ' + syntax)
     if 'distribution' in load and (kind != 'distributed' or load['distribution'] not in ('uniform', 'piecewise_linear')):
@@ -52,16 +67,34 @@ def _validate_load_profile(load, kind):
         ignored |= {'q', 'w'} & load.keys()
         if not load.get('direction', load.get('axis')):
             ignored |= {'value', 'magnitude'} & load.keys()
+    if kind == 'point' or load.get('distribution') == 'piecewise_linear':
+        ignored |= {'q', 'w', 'value', 'magnitude', 'direction', 'axis'} & load.keys()
+    if 'forces' in load and not isinstance(load['forces'], list):
+        raise ValueError('Load forces must contain [fx, fy, fz, mx, my, mz]')
     if ignored:
         raise ValueError('Unsupported load fields: ' + ', '.join(sorted(ignored)) + '. ' + syntax)
+    direction = str(load.get('direction', load.get('axis', ''))).lower()
+    suppressed = {'z': ('wy',), 'local-z': ('wy',), '2': ('wy',),
+                  'y': ('wz',), 'local-y': ('wz',), '1': ('wz',),
+                  'x': ('wy', 'wz'), 'local-x': ('wy', 'wz'), '0': ('wy', 'wz')}
+    components = ()
+    if load.get('distribution') == 'piecewise_linear':
+        components = ('wx', 'wy', 'wz')
+    elif kind == 'distributed':
+        components = suppressed.get(direction, ())
+    try:
+        overridden = [k for k in components if k in load and float(load[k]) != 0]
+    except (TypeError, ValueError) as error:
+        raise ValueError('Load components must be finite numbers. ' + syntax) from error
+    if overridden:
+        raise ValueError('Load components would be ignored: ' + ', '.join(overridden) +
+                         '. For PWL put intensities in points; for a uniform vector use wx/wy/wz without direction/axis. ' + syntax)
     if load.get('distribution') != 'piecewise_linear':
         return
     points = load.get('points')
     if not isinstance(points, list) or len(points) < 2:
         raise ValueError('Piecewise-linear loads require at least two points. ' + syntax)
     previous = -1.0
-    unit_fields = {'unit', 'units'} | {key for name in ('force', 'moment', 'distributed', 'length', 'position', 'displacement', 'rotation')
-                                     for key in (name + '_unit', name + 'Unit')}
     for point in points:
         if not isinstance(point, dict) or 'position' not in point or set(point) - {'position', 'wx', 'wy', 'wz'} - unit_fields:
             raise ValueError('Each PWL point requires position and only wx/wy/wz components. ' + syntax)
