@@ -1,6 +1,6 @@
 # Engine source
 
-The files under `engine/` are byte-for-byte copies from StructureClaw commit `26fb9148` (branch `verify/freeze-20261111`, derived from `structureclaw/structureclaw`). They were exported with `git archive`, so they match the commit exactly.
+The original files under `engine/` were byte-for-byte copies from StructureClaw commit `26fb9148` (branch `verify/freeze-20261111`, derived from `structureclaw/structureclaw`). They were exported with `git archive`, so the initial export matched that commit exactly. Local changes are listed below.
 
 | Here | Original path |
 |---|---|
@@ -22,3 +22,5 @@ Verification on 2026-11-12:
 The engine was written by the StructureClaw contributors. See the original repository history for authorship. The MIT license and its copyright notice apply.
 
 Local change on 2026-11-14: the shared member mesh compiler optionally connects axial beam nodes, including YJK's inclined-column plan joints, enabled only by YJK, with native segment geometry/property audits and physical result/self-weight restoration retained; added subdivision acceptance and rejection tests.
+
+Local changes on 2026-11-23: preserve aliases of coalesced OpenSees member-load positions; integrate near-coincident piecewise-linear load knots without tiny stiffness elements; retry transient availability-probe timeouts without caching them; preserve ordinary receipts in the YJK subdivision compiler; encode descriptive project titles as safe native filenames before SDK calls. Synthetic regressions cover two- and three-dimensional mechanics, subdivision ownership/releases, probe caching and Windows filename boundaries. These changes do not change authored physical models.
