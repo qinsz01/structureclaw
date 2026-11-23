@@ -752,20 +752,31 @@ class AnalysisEngineRegistry:
             else str(runtime_root)
         )
 
-        try:
-            probe = subprocess.run(
-                [sys.executable, str(probe_path), "--json"],
-                cwd=runtime_root,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=20,
-            )
-        except Exception as error:
-            reason = f"OpenSees runtime probe failed to execute: {error}"
-            logger.warning(reason)
-            self._opensees_runtime_reason = reason
-            return reason
+        for timeout in (20, 60):
+            try:
+                probe = subprocess.run(
+                    [sys.executable, str(probe_path), "--json"],
+                    cwd=runtime_root,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                )
+                break
+            except subprocess.TimeoutExpired:
+                if timeout == 20:
+                    logger.warning("OpenSees runtime probe timed out; retrying cold start")
+                    continue
+                # A timeout proves no availability result. In particular, do
+                # not poison this registry's cache after transient I/O delay.
+                reason = "OpenSees runtime availability not established: probe timed out after 20s and 60s; retry later"
+                logger.warning(reason)
+                return reason
+            except Exception as error:
+                reason = f"OpenSees runtime probe failed to execute: {error}"
+                logger.warning(reason)
+                self._opensees_runtime_reason = reason
+                return reason
 
         payload_text = probe.stdout.strip()
         try:
