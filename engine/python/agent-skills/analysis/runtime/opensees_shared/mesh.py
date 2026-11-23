@@ -5,6 +5,7 @@ from opensees_shared.errors import OpenSeesInputError, OpenSeesMissingInputError
 
 import copy
 import math
+from bisect import bisect_left
 
 import numpy as np
 
@@ -71,9 +72,9 @@ class MemberMesh:
                         cuts.update(p*length for p in positions)
                     elif load.get('distribution', 'uniform') != 'uniform':
                         raise OpenSeesCapabilityError(f"Unsupported load distribution '{load['distribution']}'")
-            cuts = sorted(cuts)
+            raw_cuts = sorted(cuts)
             # Coalesce arithmetic roundoff, without moving a physical discontinuity.
-            cuts = [v for i, v in enumerate(cuts) if i == 0 or v-cuts[i-1] > 1e-10*max(1, length)]
+            cuts = [v for i, v in enumerate(raw_cuts) if i == 0 or v-raw_cuts[i-1] > 1e-10*max(1, length)]
             start_node, end_node = [physical_builder.nodes[str(n)] for n in element.nodes]
             chain = [start_node.id]
             self.node_positions[(element.id, 0.0)] = start_node.id
@@ -91,6 +92,15 @@ class MemberMesh:
                 chain.append(node_id)
                 self.node_positions[(element.id, position)] = node_id
             chain.append(end_node.id)
+            # A coalesced cut still occurs in its original load. Keep its node
+            # alias, including a rounded last cut that represents the physical
+            # end node, instead of indexing only the unrounded member length.
+            cut_nodes = dict(zip(cuts, chain))
+            for position in raw_cuts:
+                index = bisect_left(cuts, position)
+                adjacent = cuts[max(0, index-1):index+1]
+                canonical = min(adjacent, key=lambda value: abs(value-position))
+                self.node_positions[(element.id, position)] = cut_nodes[canonical]
             records = []
             releases = bending_releases(element, physical_builder.dimension)
             for index, (start, end) in enumerate(zip(cuts, cuts[1:])):
