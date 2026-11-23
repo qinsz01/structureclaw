@@ -30,6 +30,7 @@ def compile_load_breakpoints(model: dict, *, engine: str, beam_hinges, node_fiel
     mesh = copy.deepcopy(model)
     mesh['elements'] = []
     mappings, chains = {}, {}
+    connected_axial_nodes = False
     for member in model['elements']:
         first, last = [nodes[key] for key in member['nodes']]
         length = math.dist([first[k] for k in ('x', 'y', 'z')], [last[k] for k in ('x', 'y', 'z')])
@@ -61,6 +62,7 @@ def compile_load_breakpoints(model: dict, *, engine: str, beam_hinges, node_fiel
                     raise ValueError('Ambiguous axial mesh node / 构件轴线上节点不唯一')
                 existing[position] = node['id']
                 cuts.add(position)
+                connected_axial_nodes = True
         cuts = sorted(cuts)
         if len(cuts) == 2:
             mesh['elements'].append(copy.deepcopy(member))
@@ -135,7 +137,7 @@ def compile_load_breakpoints(model: dict, *, engine: str, beam_hinges, node_fiel
     receipt = {'schema': f'sclaw-{engine}-physical-mesh/v1', 'physicalModelHash': _hash(model),
                'compiledModelHash': _hash(mesh), 'members': mappings,
                'physicalNodeIds': list(nodes), 'positionUnit': 'm',
-               'reason': ('native-connected-axial-node-and-load-breakpoint-segments' if connect_existing_nodes else
+               'reason': ('native-connected-axial-node-and-load-breakpoint-segments' if connected_axial_nodes else
                           'native-connected-load-breakpoint-segments')}
     return mesh, receipt
 
