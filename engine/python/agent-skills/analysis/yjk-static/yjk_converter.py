@@ -493,6 +493,8 @@ def convert_v2_to_ydb(
     axial_weight_plan: dict | None = None,
 ) -> str:
     """Compile the supplied topology, one independent native floor at a time."""
+    from native_paths import validate_exchange_filename
+    validate_exchange_filename(ydb_filename)
     stiffness_plan = None
     if any(material.get("E") is not None for material in data.get("materials", [])):
         from yjk_native_materials import compile_stiffness_plan, normalize_material

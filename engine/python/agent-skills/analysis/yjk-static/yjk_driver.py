@@ -616,6 +616,8 @@ def _run(model_path: str, work_dir: str, yjks_root: str) -> int:
     project_name = (
         project.get("name", "sc_model") if isinstance(project, dict) else "sc_model"
     ) or "sc_model"
+    from native_paths import native_project_name
+    project_name = native_project_name(project_name)
     ydb_filename = f"{project_name}.ydb"
 
     # -- Phase 1: Convert V2 -> .ydb ------------------------------------
