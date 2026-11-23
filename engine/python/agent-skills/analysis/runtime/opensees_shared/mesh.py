@@ -5,7 +5,7 @@ from opensees_shared.errors import OpenSeesInputError, OpenSeesMissingInputError
 
 import copy
 import math
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 
 import numpy as np
 
@@ -26,6 +26,7 @@ class MemberMesh:
         self.lengths = {e.id: physical_builder._element_length(e) for e in model.elements}
         self.mapping = {}
         self.node_positions = {}
+        self.condensed_members = {}
         nodes = list(model.nodes)
         elements = []
         node_ids = {n.id for n in nodes}
@@ -40,11 +41,14 @@ class MemberMesh:
             # exact elastic refinement, not an artificial support or stiffness.
             if no_free_joint_dof and element.type in FRAME_ELEMENT_TYPES:
                 cuts.add(length/2)
+            hard_cuts = set(cuts)
             for load in self.loads:
                 if load.get('element') != element.id:
                     continue
                 if load['type'] == 'point':
-                    cuts.add(self._position(load['position'], length))
+                    position = self._position(load['position'], length)
+                    cuts.add(position)
+                    hard_cuts.add(position)
                 elif load['type'] == 'distributed':
                     if element.type not in FRAME_ELEMENT_TYPES:
                         raise OpenSeesCapabilityError(f"Distributed loads on axial member '{element.id}' are not implemented")
@@ -75,6 +79,22 @@ class MemberMesh:
             raw_cuts = sorted(cuts)
             # Coalesce arithmetic roundoff, without moving a physical discontinuity.
             cuts = [v for i, v in enumerate(raw_cuts) if i == 0 or v-raw_cuts[i-1] > 1e-10*max(1, length)]
+            if (element.type in FRAME_ELEMENT_TYPES
+                    and any(position not in hard_cuts for position in cuts)
+                    and any(b-a < 1e-6*max(1, length) for a, b in zip(cuts, cuts[1:]))):
+                # Load knots do not change the member's elastic stiffness.
+                # Do not build almost-zero beam elements at a sharp load ramp:
+                # retain its exact integration intervals separately instead.
+                hard_ordered = sorted(hard_cuts)
+                retained = [v for i, v in enumerate(hard_ordered)
+                            if i == 0 or v-hard_ordered[i-1] > 1e-10*max(1, length)]
+                if len(retained) == 2:
+                    retained.insert(1, length/2)
+                if retained != cuts:
+                    cuts = retained
+                    self.condensed_members[element.id] = {
+                        'originalCuts': raw_cuts, 'retainedCuts': cuts,
+                        'method': 'exact-piecewise-consistent-loads'}
             start_node, end_node = [physical_builder.nodes[str(n)] for n in element.nodes]
             chain = [start_node.id]
             self.node_positions[(element.id, 0.0)] = start_node.id
@@ -191,6 +211,9 @@ class MemberMesh:
                 x, y = axes[0], np.array([0.0, 1.0, 0.0])
                 return np.vstack([x, y, np.cross(x, y)]) @ global_vector
             return axes @ global_vector
+        if member in self.condensed_members:
+            self._distributed_condensed(ops, load, components)
+            return
         for segment in self.mapping[member]:
             a, b = segment['start'], segment['end']
             if a < load['start']-1e-10 or b > load['end']+1e-10:
@@ -223,11 +246,56 @@ class MemberMesh:
                 else:
                     ops.eleLoad('-ele', tag, '-type', '-beamUniform', float(local[1]), float(local[2]), float(local[0]))
 
+    def _distributed_condensed(self, ops, load, components):
+        """Exact EB end actions without tiny load-only stiffness segments.
+
+        Integrate each original PWL piece (or clipped uniform interval) against
+        cubic beam shape functions. No load position or ramp is moved or erased.
+        Ordinary members retain the original native command sequence.
+        """
+        member = load['element']
+        length = self.lengths[member]
+        points = load.get('points') if load.get('distribution') == 'piecewise_linear' else None
+        positions = [float(p['position'])*length for p in points] if points else []
+        gauss = zip((-math.sqrt(3/5), 0, math.sqrt(3/5)), (5/9, 8/9, 5/9))
+        quadrature = tuple(gauss)
+        for segment in self.mapping[member]:
+            a, b = segment['start'], segment['end']
+            start, end = max(a, load['start']), min(b, load['end'])
+            if end <= start:
+                continue
+            boundaries = [start, *[x for x in positions if start < x < end], end]
+            tag = self.builder._ops_element_tag(segment['id'])
+            for lo, hi in zip(boundaries, boundaries[1:]):
+                pair = max(0, min(len(positions)-2,
+                                 bisect_right(positions, (lo+hi)/2)-1)) if points else None
+                for location, weight in quadrature:
+                    x = (lo+hi)/2+(hi-lo)/2*location
+                    if points:
+                        p, q = points[pair], points[pair+1]
+                        ratio = (x-positions[pair])/(positions[pair+1]-positions[pair])
+                        vector = np.array([(1-ratio)*p.get(k, 0)+ratio*q.get(k, 0)
+                                           for k in ('wx', 'wy', 'wz')])
+                    else:
+                        vector = np.array([float(load.get(k, 0)) for k in ('wx', 'wy', 'wz')])
+                    local = components(vector)*weight*(hi-lo)/2
+                    if self.builder.dimension == '2d':
+                        if abs(local[1]) > 1e-10:
+                            raise OpenSeesInputError("Out-of-plane member load in 2-D model")
+                        ops.eleLoad('-ele', tag, '-type', '-beamPoint',
+                                    float(local[2]), (x-a)/(b-a), float(local[0]))
+                    else:
+                        ops.eleLoad('-ele', tag, '-type', '-beamPoint',
+                                    float(local[1]), float(local[2]), (x-a)/(b-a), float(local[0]))
+
     def evidence(self):
-        return {'schemaVersion': 1, 'positionUnit': 'm', 'nodes': [
+        result = {'schemaVersion': 1, 'positionUnit': 'm', 'nodes': [
             {'id': n.id, 'solverTag': self.builder._ops_node_tag(n.id), 'x': n.x, 'y': n.y, 'z': n.z,
              'physicalNodeId': n.id if n.id in {p.id for p in self.physical.nodes} else None} for n in self.model.nodes],
             'elements': [{**segment, 'solverTag': self.builder._ops_element_tag(segment['id']),
                           'localAxes': dict(zip(('x', 'y', 'z'), self.axes[member].tolist()))}
                          for member, segments in self.mapping.items() for segment in segments],
             'physicalElements': self.mapping}
+        if self.condensed_members:
+            result['loadIntegrationCondensation'] = self.condensed_members
+        return result
