@@ -444,6 +444,34 @@ class MaterialV2(BaseModel):
             value['category'] = value.pop('type')
         return value
 
+    @model_validator(mode='after')
+    def check_modulus_units(self):
+        # Moduli are in MPa. A value given in kPa or Pa (e.g. 200 GPa written as
+        # 2e8) still solves, but every displacement is 1000x too small.
+        low, high = MODULUS_RANGE_MPA.get(self.category, MODULUS_RANGE_MPA[None])
+        if not low <= self.E <= high:
+            raise ValueError(
+                f'Material {self.id}: E = {self.E:g} MPa is outside {low:g}-{high:g} MPa'
+                f' for {self.category or "any material"}. E is in MPa: 200 GPa is 200000.'
+                f' / 材料 {self.id}：弹性模量以 MPa 计（200 GPa 即 200000），{self.E:g} 超出合理范围'
+            )
+        if self.G is not None and self.G > self.E:
+            raise ValueError(
+                f'Material {self.id}: G = {self.G:g} MPa exceeds E; both are in MPa.'
+                f' / 材料 {self.id}：剪切模量大于弹性模量，二者均以 MPa 计'
+            )
+        return self
+
+
+# Plausible elastic moduli in MPa; the open range covers timber to tungsten.
+MODULUS_RANGE_MPA = {
+    'steel': (150_000, 250_000),
+    'rebar': (150_000, 250_000),
+    'concrete': (10_000, 60_000),
+    None: (100, 1_000_000),
+}
+MODULUS_RANGE_MPA['other'] = MODULUS_RANGE_MPA[None]
+
 
 class SectionV2(BaseModel):
     """截面 / Section — extended from V1 with parametric shapes.

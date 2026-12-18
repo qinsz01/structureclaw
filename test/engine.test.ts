@@ -12,6 +12,15 @@ test('a valid model passes and a broken reference is reported', async () => {
   assert.ok(result.errors.length > 0);
 });
 
+test('a modulus written in kPa is rejected with a unit hint (issue #308)', async () => {
+  // 200 GPa written as 2e8 used to solve with every displacement 1000x too small.
+  const kpa = structuredClone(cantilever);
+  kpa.materials[0] = { id: 'M1', name: 'Steel', E: 2e8, nu: 0.3, rho: 7850 } as typeof kpa.materials[0];
+  const result = await validateModel(kpa);
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join('\n'), /E is in MPa: 200 GPa is 200000/);
+});
+
 test('cantilever tip deflection and root forces match the closed form', async () => {
   const selections = selectionsFor(cantilever);
   assert.deepEqual(selections.map(item => item.key), ['case:P']);
