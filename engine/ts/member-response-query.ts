@@ -141,6 +141,11 @@ export function recoverAnalysisMembers(
   factors?: Record<string, number>,
   samplePositions?: Record<string, number[]>,
 ): MemberResponse[] {
+  if (asRecord((model as unknown as Raw).analysis_control).p_delta === true) {
+    return model.elements.map(e => ({ id: e.id, length: 0, state: "unavailable" as const,
+      reason: "P-Delta: use solver-direct nodal and element-end results / 使用求解器直接节点及杆端结果",
+      samples: [] }));
+  }
   const mesh = asRecord(result.solverMesh),
     segmentResult = asRecord(result.segmentResults);
   if (!Object.keys(mesh).length)

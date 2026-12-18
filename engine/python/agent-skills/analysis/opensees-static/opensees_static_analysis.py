@@ -61,19 +61,63 @@ class OpenSeesStaticExecutor:
         mesh = MemberMesh(model, loads)
         builder = mesh.builder
         try:
-            applied_controls = builder.build(ops)
-            applied_controls['self_weight'] = controls['self_weight']
-            controls = applied_controls
-            mesh.apply(ops)
-            ops.system('BandGeneral')
-            ops.numberer('RCM')
-            ops.constraints('Transformation')
-            ops.integrator('LoadControl', 1.0)
-            ops.algorithm('Linear')
-            ops.analysis('Static')
-            code = int(ops.analyze(1))
-            if code != 0:
-                raise RuntimeError(f'OpenSees static analysis failed with code {code}; check stability and restraints')
+            # Every active-set trial rebuilds the domain, including prescribed
+            # movements and load factors. Never carry a previous selection.
+            springs = model.nodal_springs
+            active = frozenset(s.id for s in springs if s.compression is not None)
+            tried = set()
+            system = 'BandSPD' if springs else 'BandGeneral'
+            while True:
+                if active in tried or len(tried) >= 80:
+                    raise RuntimeError('Spring contact did not converge / 弹簧接触迭代未收敛')
+                tried.add(active)
+                applied_controls = builder.build(ops, active_springs=active)
+                applied_controls['self_weight'] = controls['self_weight']
+                controls = applied_controls
+                mesh.apply(ops)
+                ops.system(system)
+                ops.numberer('RCM')
+                ops.constraints('Transformation')
+                if controls['p_delta']['value']:
+                    # OpenSees residuals mix kN and kN.m; use a 1m reference
+                    # length. The load norm bound preserves scale under refinement.
+                    force_scale = 0.0
+                    for load in mesh.loads:
+                        if load['type'] in {'nodal', 'point'}:
+                            force_scale += sum(abs(v) for v in mesh.global_point(load))
+                        elif load['type'] == 'distributed':
+                            ordinates = load.get('points') or [load]
+                            intensity = sum(max(abs(float(row.get(k, 0))) for row in ordinates)
+                                            for k in ('wx', 'wy', 'wz'))
+                            force_scale += intensity * (load['end'] - load['start'])
+                    force_tolerance = 1e-6 + 1e-6 * force_scale
+                    ops.test('NormDispAndUnbalance', 1e-10, force_tolerance, 80, 0)
+                    ops.integrator('LoadControl', 0.05)
+                    ops.algorithm('Newton')
+                    ops.analysis('Static')
+                    code = int(ops.analyze(20))
+                else:
+                    ops.integrator('LoadControl', 1.0)
+                    ops.algorithm('Linear')
+                    ops.analysis('Static')
+                    code = int(ops.analyze(1))
+                if code != 0:
+                    raise RuntimeError(f'OpenSees static analysis failed with code {code}; check stability and restraints')
+                if not springs:
+                    break
+                response = {}
+                for spring in springs:
+                    tag = builder._ops_node_tag(spring.node)
+                    u = builder.nodal_response(spring.node, ops.nodeDisp(tag))[spring.dof]
+                    engaged = spring.compression is None or spring.compression * u > 0
+                    response[spring.id] = {
+                        'deformation': u, 'force': -spring.stiffness * u if engaged else 0.0,
+                        'status': 'active' if engaged else 'open'}
+                updated = frozenset(s.id for s in springs if s.compression is not None
+                                    and response[s.id]['status'] == 'active')
+                if updated == active:
+                    break
+                active = updated
             ops.reactions()
             # A near-singular stiffness can solve without an error code; an unstable structure then leaves free DOFs unbalanced.
             held = {t: set(ops.getFixedDOFs(t)) for t in ops.getFixedNodes()}
@@ -118,13 +162,27 @@ class OpenSeesStaticExecutor:
                 'segmentResults': {'displacements': all_displacements, 'forces': segments},
                 'execution': {'solver': 'OpenSees', 'solverVersion': ops.version(), 'executed': True,
                               'analysisReturnCode': code, 'constitutiveModel': 'linear-elastic',
-                              'solverConfiguration': {'system':'BandGeneral','numberer':'RCM','constraints':'Transformation',
+                              'solverConfiguration': {'system':system,'numberer':'RCM','constraints':'Transformation',
                                   'integrator':'LoadControl','algorithm':'Linear','analysis':'Static'},
                               'effectiveSettings': controls, 'loadCaseIds': list(selected or []),
                               'loadCombinationId': combination},
                 'meta': {'responseCoordinateConvention': 'global-xyz', 'forceConvention': 'element-end-resisting-actions',
                          'memberPositionUnit': 'm', 'selfWeight': controls['self_weight']},
             }
+            if springs:
+                result['springs'] = response
+                result['execution'].update(independentZeroState=True, springIterations=len(tried))
+                if any(s.compression is not None for s in springs):
+                    result['execution']['constitutiveModel'] = 'linear-members-unilateral-springs'
+            if controls['p_delta']['value']:
+                result['execution']['solverConfiguration'].update(
+                    algorithm='Newton', loadIncrement=0.05, loadSteps=20,
+                    convergenceTest='NormDispAndUnbalance', displacementTolerance=1e-10,
+                    tolerance=force_tolerance, forceScaleKN=force_scale,
+                    referenceLengthM=1.0, maximumIterations=80)
+                result['execution']['geometricTransformation'] = 'PDelta'
+                result['execution']['independentZeroState'] = True
+                result['execution']['trussGeometricStiffness'] = False
             return attach_execution_artifacts(self.analyzer._attach_floor_load_transfer(result), model, parameters)
         finally:
             ops.wipe()

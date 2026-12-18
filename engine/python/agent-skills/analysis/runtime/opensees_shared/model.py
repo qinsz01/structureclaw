@@ -15,10 +15,10 @@ import numpy as np
 from coordinate_semantics import (build_element_local_axes, get_model_metadata,
     get_reference_vector, resolve_model_dimension, validate_coordinate_contract)
 from opensees_shared.tags import OpenSeesTagMapper
-from opensees_shared.releases import joint_rotation_gauges, native_release_arguments
+from opensees_shared.releases import joint_rotation_gauges, native_release_arguments, bending_releases
 from structure_protocol.section_properties import validate_section_physics
 
-FRAME_ELEMENT_TYPES = {"beam", "column"}
+FRAME_ELEMENT_TYPES = {"beam", "column", "timoshenko-beam"}
 TRUSS_ELEMENT_TYPES = {"truss", "brace"}
 
 
@@ -87,10 +87,18 @@ class OpenSeesModelBuilder(OpenSeesTagMapper):
         for name in ("self_weight", "p_delta", "rigid_floor", "rigid_offsets", "construction_stage"):
             value = getattr(control, name, None) if control is not None else None
             explicit = name in declared and value is not None
-            if explicit and value and name not in {"self_weight", "rigid_floor"}:
+            if explicit and value and name not in {"self_weight", "rigid_floor", "p_delta"}:
                 raise OpenSeesCapabilityError(f"OpenSees elastic line analysis cannot yet map explicit analysis_control.{name}=true")
             evidence[name] = {"value": bool(value) if explicit else False,
                               "source": "explicit" if explicit else "legacy-engine-default"}
+        if evidence['p_delta']['value']:
+            if not self.has_frame_elements:
+                raise OpenSeesCapabilityError('P-Delta requires Euler beam/column elements; truss geometry stays linear / P-Delta需要Euler梁柱，桁架不计几何刚度')
+            for element in self.model.elements:
+                if element.type not in {'beam', 'column', 'truss', 'brace'}:
+                    raise OpenSeesCapabilityError(f"P-Delta unsupported for '{element.type}'; verified Euler beam/column only / 仅验证Euler梁柱组合")
+                if element.releases and any(any(end.values()) for end in bending_releases(element, self.dimension).values()):
+                    raise OpenSeesCapabilityError('P-Delta with end releases is not verified / P-Delta端部释放组合尚未验证')
         evidence['storyDiaphragms'] = []
         evidence['materials'] = {m.id: {'E': float(m.E), 'G': self._material_properties(m)[1]/1000,
             'modulusUnit': 'MPa', 'shearModulusSource': 'explicit' if m.G is not None else 'isotropic-E-nu'}
@@ -104,8 +112,40 @@ class OpenSeesModelBuilder(OpenSeesTagMapper):
                 'source': 'explicit-story' if explicit else evidence['rigid_floor']['source']})
         return evidence
 
-    def build(self, ops, *, mass=False, mass_source=None, mass_directions=None, validate_controls=True):
+    def component(self, node, dof):
+        axes = ('ux', 'uz', 'ry') if self.dimension == '2d' else ('ux', 'uy', 'uz', 'rx', 'ry', 'rz')
+        if not isinstance(node, str) or node not in self.nodes:
+            raise OpenSeesInputError(f'Unknown node / 未知节点: {node}')
+        if dof not in axes[:self.ndf]:
+            raise OpenSeesInputError(f'Inactive DOF / 无效自由度: {node}.{dof}')
+        return axes.index(dof) + 1
+
+    def _add_springs(self, ops, active, mass):
+        for i, spring in enumerate(self.model.nodal_springs, 1):
+            direction = self.component(spring.node, spring.dof)
+            if spring.compression is not None:
+                if mass:
+                    raise OpenSeesCapabilityError('Dynamics requires linear springs / 动力分析仅支持双向线性弹簧')
+                if active is None:
+                    raise OpenSeesCapabilityError('Contact requires static iteration / 接触需静力迭代')
+                if spring.id not in active:
+                    continue
+            node = self._ops_node_tag(spring.node)
+            ground = len(self.model.nodes) + i
+            material = len(self.model.materials) + i
+            ops.node(ground, *ops.nodeCoord(node))
+            ops.fix(ground, *([1] * self.ndf))
+            ops.uniaxialMaterial('Elastic', material, spring.stiffness)
+            ops.element('zeroLength', len(self.model.elements) + i, ground, node,
+                        '-mat', material, '-dir', direction, '-doRayleigh', 1)
+
+    def build(self, ops, *, mass=False, mass_source=None, mass_directions=None, validate_controls=True,
+              active_springs=None):
         controls = self._control_evidence() if validate_controls else {}
+        p_delta = bool(self.model.analysis_control and self.model.analysis_control.p_delta)
+        if p_delta and mass:
+            raise OpenSeesCapabilityError('P-Delta is supported for static analysis only / P-Delta仅支持静力分析')
+        transformation = 'PDelta' if p_delta else 'Linear'
         controls['rotationGauges'] = {'kind': 'stiffness-null-coordinate-elimination',
             'nodes': {key: [['rx', 'ry', 'rz'][i] for i in indices]
                 for key, indices in self.rotation_gauges.items() if indices}}
@@ -138,16 +178,35 @@ class OpenSeesModelBuilder(OpenSeesTagMapper):
             n1, n2 = [self._ops_node_tag(n) for n in element.nodes]
             if element.type in TRUSS_ELEMENT_TYPES:
                 ops.element("truss", tag, n1, n2, area, self._ops_material_tag(element.material), '-doRayleigh', 1)
+            elif element.type == "timoshenko-beam":
+                # The explicit shear areas already contain kappa; no inferred
+                # gross-area fallback and no change to existing frame elements.
+                avy = self._section_property(section, "Avy")
+                avz = self._section_property(section, "Avz")
+                if self.dimension == "2d":
+                    ops.geomTransf(transformation, tag)
+                    odd = round(float(element.rotation_angle or 0)/90) % 2
+                    axis = 'Iz' if odd else 'Iy'
+                    shear = avy if odd else avz
+                    ops.element("ElasticTimoshenkoBeam", tag, n1, n2, e, g, area,
+                        self._section_property(section, axis), shear, tag)
+                else:
+                    ops.geomTransf(transformation, tag, *self._element_axes(element)[2].tolist())
+                    ops.element("ElasticTimoshenkoBeam", tag, n1, n2, e, g, area,
+                        self._section_property(section, "J"), self._section_property(section, "Iy"),
+                        self._section_property(section, "Iz"), avy, avz, tag)
             elif self.dimension == "2d":
-                ops.geomTransf("Linear", tag)
+                ops.geomTransf(transformation, tag)
                 axis = 'Iz' if round(float(element.rotation_angle or 0)/90) % 2 else 'Iy'
                 ops.element("elasticBeamColumn", tag, n1, n2, area, e, self._section_property(section, axis), tag,
                     *native_release_arguments(element, self.dimension))
             else:
-                ops.geomTransf("Linear", tag, *self._element_axes(element)[2].tolist())
+                ops.geomTransf(transformation, tag, *self._element_axes(element)[2].tolist())
                 ops.element("elasticBeamColumn", tag, n1, n2, area, e, g,
                     self._section_property(section, "J"), self._section_property(section, "Iy"),
                     self._section_property(section, "Iz"), tag, *native_release_arguments(element, self.dimension))
+        if self.model.nodal_springs:
+            self._add_springs(ops, active_springs, mass)
         if mass:
             from opensees_shared.mass import assemble_mass
             self.mass_assembly = assemble_mass(self.model, source=mass_source, directions=mass_directions)

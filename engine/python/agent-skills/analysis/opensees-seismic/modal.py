@@ -18,7 +18,7 @@ from design_basis import SeismicDesignBasis, model_payload
 from seismic_contracts import optional_number
 
 G_ACCEL = 9.80665
-FRAME_LINE_ELEMENT_TYPES = {"beam", "column"}
+FRAME_LINE_ELEMENT_TYPES = {"beam", "column", "timoshenko-beam"}
 WALL_LINE_ELEMENT_TYPES = {
     "wall",
     "shear-wall",

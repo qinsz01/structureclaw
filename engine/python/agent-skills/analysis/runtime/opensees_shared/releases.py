@@ -54,7 +54,7 @@ def joint_rotation_gauges(builder):
     stiffness = {str(n.id): np.zeros((3, 3)) for n in builder.model.nodes}
     for element in builder.model.elements:
         plan = bending_releases(element, builder.dimension)
-        if element.type not in {'beam', 'column'}:
+        if element.type not in {'beam', 'column', 'timoshenko-beam'}:
             continue
         axes = builder._element_axes(element)
         for node_id, end in zip(element.nodes, ('i', 'j')):
@@ -65,6 +65,10 @@ def joint_rotation_gauges(builder):
                 vectors = [axes[0]]+[axes[k] for k, key in ((1, 'ry'), (2, 'rz')) if not plan[end].get(key)]
             for vector in vectors:
                 stiffness[str(node_id)] += np.outer(vector, vector)
+    for spring in builder.model.nodal_springs:
+        if spring.dof.startswith('r'):
+            index = 'xyz'.index(spring.dof[1])
+            stiffness[spring.node][index, index] += 1
     gauges, availability, nullspaces = {}, {}, {}
     for node in builder.model.nodes:
         key = str(node.id)

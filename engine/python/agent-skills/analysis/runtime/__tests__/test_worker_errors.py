@@ -48,4 +48,5 @@ def test_validation_failure_is_json_and_preserves_rejection(source, kind, messag
     assert detail["loc"] == ["value"]
     assert detail["type"] == kind
     assert message in detail["msg"]
-    assert "ctx" not in detail
+    # Validator context, if kept, must already be plain JSON.
+    assert isinstance(detail.get("ctx", {}), dict)

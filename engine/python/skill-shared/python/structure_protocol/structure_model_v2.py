@@ -359,7 +359,7 @@ class ElementV2(BaseModel):
 
     id: str = Field(..., min_length=1)
     type: Literal[
-        "beam", "column", "truss", "shell", "solid",
+        "beam", "column", "timoshenko-beam", "truss", "shell", "solid",
         "wall", "slab", "link", "brace",
     ] = "beam"
     nodes: List[str] = Field(..., min_length=2)
@@ -723,6 +723,43 @@ class CoordinateSystemV2(BaseModel):
             raise ValueError("Three-dimensional structures cannot declare a 2-D plane")
         return self
 
+class NodalForceHistory(BaseModel):
+    """Global nodal action in kN or kN.m, time in s / 全局节点荷载时程"""
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False, strict=True)
+
+    node: str = Field(min_length=1)
+    dof: Literal['ux', 'uy', 'uz', 'rx', 'ry', 'rz']
+    times: List[float] = Field(min_length=2)
+    values: List[float] = Field(min_length=2)
+
+    @model_validator(mode='after')
+    def check_record(self):
+        if len(self.times) != len(self.values) or self.times[0] != 0 or self.values[0] != 0:
+            raise ValueError('Match times and values, starting at (0,0) / 时刻与荷载须等长且从零开始')
+        if any(a >= b for a, b in zip(self.times, self.times[1:])):
+            raise ValueError('Times must increase strictly / 时刻须严格递增')
+        return self
+
+
+class NodalSpring(BaseModel):
+    """Fixed-ground spring / 连接固定地面的节点弹簧"""
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+
+    id: str = Field(min_length=1)
+    node: str = Field(min_length=1)
+    dof: Literal['ux', 'uy', 'uz', 'rx', 'ry', 'rz']
+    stiffness: float = Field(gt=0, strict=True, description="kN/m or kN.m/rad / 平动或转动刚度")
+    compression: Optional[int] = Field(default=None, strict=True,
+        description="Sign of closing displacement, ±1 / 闭合位移符号，省略表示双向")
+
+    @field_validator('compression')
+    @classmethod
+    def check_sign(cls, value):
+        if value not in (-1, 1):
+            raise ValueError("Expected -1 or 1 / 受压方向应为 -1 或 1")
+        return value
+
+
 class StructureModelV2(BaseModel):
     """Unified structural analysis JSON schema V2.
 
@@ -760,6 +797,22 @@ class StructureModelV2(BaseModel):
 
     # --- Carried from V1 (extended models) ---
     nodes: List[NodeV2] = Field(default_factory=list)
+    nodal_springs: List[NodalSpring] = Field(default_factory=list)
+
+    @model_validator(mode='after')
+    def validate_springs(self):
+        if not self.nodal_springs:
+            return self
+        nodes = {n.id for n in self.nodes}
+        seen = set()
+        for spring in self.nodal_springs:
+            if spring.id in seen:
+                raise ValueError(f"Duplicate spring / 弹簧编号重复: {spring.id}")
+            seen.add(spring.id)
+            if spring.node not in nodes:
+                raise ValueError(f"Unknown spring node / 未知弹簧节点: {spring.node}")
+        return self
+
     elements: List[ElementV2] = Field(default_factory=list)
     materials: List[MaterialV2] = Field(default_factory=list)
     sections: List[SectionV2] = Field(default_factory=list)
@@ -864,7 +917,7 @@ class StructureModelV2(BaseModel):
                 raise ValueError(f"Duplicate {collection_name} id")
 
         for elem in self.elements:
-            if elem.type in {"beam", "column", "truss", "brace", "link"} and len(elem.nodes) != 2:
+            if elem.type in {"beam", "column", "timoshenko-beam", "truss", "brace", "link"} and len(elem.nodes) != 2:
                 raise ValueError(f"Line element '{elem.id}' must reference exactly two nodes")
             rotation = float(elem.rotation_angle or 0.0)/90
             if declared_dimension == "2d" and abs(rotation-round(rotation)) > 1e-9:
@@ -900,6 +953,15 @@ class StructureModelV2(BaseModel):
                 raise ValueError(
                     f"Element '{elem.id}' references unknown section '{elem.section}'"
                 )
+            if elem.type == 'timoshenko-beam':
+                props = next(s.properties for s in self.sections if s.id == elem.section)
+                for key in ('Avy', 'Avz'):
+                    value = props.get(key)
+                    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                        raise ValueError(
+                            f"Element '{elem.id}' requires section {key} > 0 in m2, including kappa / "
+                            f"剪切柔度梁截面必须显式给出含剪切修正系数的正抗剪面积 {key}（m²）"
+                        )
             if elem.story and elem.story not in story_ids:
                 raise ValueError(
                     f"Element '{elem.id}' references unknown story '{elem.story}'"

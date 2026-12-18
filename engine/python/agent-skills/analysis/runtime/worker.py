@@ -70,9 +70,9 @@ def _handle_validation_error(error: ValidationError) -> None:
         "VALIDATION_ERROR",
         "Validation failed",
         status_code=422,
-        # Validator context can contain exception objects; diagnostics must
-        # remain JSON while preserving the rejected field, type and message.
-        detail=error.errors(include_context=False),
+        # Validator contexts can contain exceptions. Pydantic serialises
+        # these, but non-finite input echoes still need JSON-safe values.
+        detail=json.loads(error.json(), parse_constant=lambda _: None),
     )
 
 

@@ -22,7 +22,7 @@ def attach_execution_artifacts(result, model, parameters):
         return result
     payload = model.model_dump(mode='json', exclude_unset=True) if hasattr(model, 'model_dump') else model
     response_keys = [key for key in ('displacements', 'reactions', 'forces', 'solverMesh', 'effectiveLoads',
-        'segmentResults', 'modes', 'totalMass', 'timeHistory', 'groundMotion', 'damping') if key in result]
+        'segmentResults', 'modes', 'totalMass', 'timeHistory', 'groundMotion', 'damping', 'springs', 'nodalForces') if key in result]
     responses = {key: result[key] for key in response_keys}
     settings = {'parameters': parameters, 'effectiveSettings': execution.get('effectiveSettings'),
                 'solverConfiguration': execution.get('solverConfiguration')}

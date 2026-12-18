@@ -19,6 +19,9 @@ def run_analysis(model: StructureModelV2, parameters: Dict[str, Any]) -> Dict[st
         from contracts import EngineNotAvailableError
         raise EngineNotAvailableError("builtin-opensees", f"OpenSeesPy is not available: {error}") from error
 
+    if analysis_type != 'time_history' and 'nodalForces' in parameters:
+        raise OpenSeesInputError('nodalForces requires transient analysis / 节点力时程仅用于瞬态分析')
+
     if analysis_type == "modal":
         num_modes = parameters.get("numModes", 10)
         try:

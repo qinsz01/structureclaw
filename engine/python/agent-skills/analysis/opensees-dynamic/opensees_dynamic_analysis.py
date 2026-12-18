@@ -4,6 +4,10 @@ from opensees_shared.errors import OpenSeesInputError, OpenSeesMissingInputError
 from opensees_shared.evidence import attach_execution_artifacts
 
 import math
+
+import numpy as np
+from pydantic import ValidationError
+from structure_protocol.structure_model_v2 import NodalForceHistory
 import hashlib
 import json
 from typing import Any, Dict, List, Tuple
@@ -72,6 +76,39 @@ class OpenSeesDynamicExecutor(OpenSeesModelBuilder):
         ops.wipe()
         return attach_execution_artifacts(result, self.model, {'analysisType':'modal', 'numModes':num_modes, 'direction':selected_direction})
 
+    def _force_records(self):
+        if 'nodalForces' not in self.parameters:
+            return []
+        raw = self.parameters['nodalForces']
+        if not isinstance(raw, list) or not raw:
+            raise OpenSeesInputError('Supply one or more nodalForces / 节点力时程不能为空')
+        try:
+            records = [NodalForceHistory.model_validate(item) for item in raw]
+        except ValidationError as exc:
+            raise OpenSeesInputError(str(exc)) from exc
+        for record in records:
+            self.component(record.node, record.dof)
+            index = ('ux', 'uy', 'uz', 'rx', 'ry', 'rz').index(record.dof)
+            if (self.nodes[record.node].restraints or [False]*6)[index] or not (
+                    self.nodal_response_availability[record.node].get(record.dof, True)):
+                raise OpenSeesInputError(f'Force requires a free DOF / 荷载需自由分量: {record.node}.{record.dof}')
+        return records
+
+    def _apply_forces(self, ops, records, dt, steps):
+        grid = np.arange(steps + 1) * dt
+        for tag, record in enumerate(records, 1):
+            # Include the last physical sample even for 3 * 0.1 vs 0.3.
+            times = np.minimum(grid, record.times[-1])
+            loads = np.interp(times, record.times, record.values)
+            loads[grid > math.nextafter(record.times[-1], math.inf)] = 0
+            # Path needs an extra anchor beyond the final integration step.
+            ops.timeSeries('Path', tag, '-dt', dt, '-values', *loads.tolist(), 0.0)
+            ops.pattern('Plain', tag, tag)
+            vector = [0.0] * self.ndf
+            index = self.component(record.node, record.dof) - 1
+            vector[index] = -1.0 if self.dimension == '2d' and record.dof == 'ry' else 1.0
+            ops.load(self._ops_node_tag(record.node), *vector)
+
     def time_history_analysis(
         self,
         time_step: float,
@@ -92,7 +129,10 @@ class OpenSeesDynamicExecutor(OpenSeesModelBuilder):
             raise OpenSeesInputError("dampingRatio must be in [0, 1)")
         if acceleration_unit not in {'m/s2', 'g'}:
             raise OpenSeesInputError("groundMotionUnit must be 'm/s2' or 'g'")
-        if not ground_motion:
+        records = self._force_records()
+        if records and (ground_motion or {'groundMotion', 'groundMotionUnit'} & self.parameters.keys()):
+            raise OpenSeesInputError('Choose ground motion or nodal forces / 地面激励与节点力时程互斥')
+        if not records and not ground_motion:
             raise OpenSeesMissingInputError("groundMotion is required; no synthetic earthquake is substituted")
         def requested(ids, available, label, default):
             if ids is None:
@@ -106,10 +146,10 @@ class OpenSeesDynamicExecutor(OpenSeesModelBuilder):
         support_ids = requested(monitor_support_node_ids, supports, 'monitorSupportNodeIds', [])
         self._build_model(ops)
 
-        if selected_direction not in self.mass_assembly['directions'] or not any(
+        if not records and (selected_direction not in self.mass_assembly['directions'] or not any(
             self.node_masses.get(str(node.id), 0) > 0
             and not (node.restraints or [False]*6)[global_index] for node in self.model.nodes
-        ):
+        )):
             raise OpenSeesInputError(f'Direction {selected_direction} has no active free translational mass for ground excitation')
 
         eigen_values = [value for value in self._eigen_values(ops, 2) if value > 0.0]
@@ -125,14 +165,17 @@ class OpenSeesDynamicExecutor(OpenSeesModelBuilder):
             beta_stiffness = 0.0
         ops.rayleigh(alpha_mass, beta_stiffness, 0.0, 0.0)
 
-        if ground_motion:
-            acceleration = [float(value)*(9.80665 if acceleration_unit == 'g' else 1.0) for value in ground_motion]
+        num_steps = math.floor(math.nextafter(duration / time_step, math.inf) if records else duration / time_step)
+        if num_steps < 1:
+            raise OpenSeesInputError("duration must include at least one complete time step")
+        if records:
+            self._apply_forces(ops, records, time_step, num_steps)
         else:
-            raise OpenSeesMissingInputError("groundMotion is required; no synthetic earthquake is substituted")
-        if not acceleration or not all(math.isfinite(value) for value in acceleration):
-            raise OpenSeesInputError("groundMotion must contain finite acceleration values")
-        ops.timeSeries("Path", 1, "-dt", time_step, "-values", *acceleration)
-        ops.pattern("UniformExcitation", 1, excitation_dof, "-accel", 1)
+            acceleration = [float(value)*(9.80665 if acceleration_unit == 'g' else 1.0) for value in ground_motion]
+            if not acceleration or not all(math.isfinite(value) for value in acceleration):
+                raise OpenSeesInputError("groundMotion must contain finite acceleration values")
+            ops.timeSeries("Path", 1, "-dt", time_step, "-values", *acceleration)
+            ops.pattern("UniformExcitation", 1, excitation_dof, "-accel", 1)
         ops.system("BandSPD")
         ops.numberer("RCM")
         ops.constraints("Transformation")
@@ -166,10 +209,10 @@ class OpenSeesDynamicExecutor(OpenSeesModelBuilder):
             'excitationLoad': 'P_effective=-M*influence*groundAcceleration',
             'includesInertia': True, 'includesRayleighDamping': True,
             'referenceFrame': 'global', 'forceUnit': 'kN', 'momentUnit': 'kN.m'}
+        if records:
+            reaction_source.update(definition='constraint residual K*u + C*v + M*a - P',
+                                   excitationLoad='P=sum of applied nodal forces and moments')
         current_time = 0.0
-        num_steps = int(math.floor(duration / time_step))
-        if num_steps < 1:
-            raise OpenSeesInputError("duration must include at least one complete time step")
         for _step in range(num_steps):
             analysis_code = int(ops.analyze(1, time_step))
             if analysis_code != 0:
@@ -198,6 +241,21 @@ class OpenSeesDynamicExecutor(OpenSeesModelBuilder):
                 'referenceFrame': 'global'})
 
         peak = max(results, key=lambda record: abs(record["displacement"])) if results else None
+        if records:
+            excitation = {'nodalForces': [r.model_dump() for r in records]}
+            settings = excitation
+        else:
+            excitation = {
+                "groundMotion": {"accelerationUnit": "m/s2", "sampleCount": len(acceleration),
+                             "inputAccelerationUnit": acceleration_unit,
+                             "sha256": hashlib.sha256(json.dumps(acceleration, separators=(',', ':'), allow_nan=False).encode()).hexdigest(),
+                             "timeStep": time_step, "duration": duration,
+                             "executedDuration": current_time,
+                             "postRecordExcitation": "zero"},
+            }
+            settings = {'groundMotionUnit': acceleration_unit,
+                        'groundMotionSha256': excitation['groundMotion']['sha256']}
+        frame = 'absolute-fixed-ground' if records else 'relative-to-uniformly-moving-ground'
         result = {
             "status": "success",
             "monitorNode": str(monitor_node.id),
@@ -205,8 +263,8 @@ class OpenSeesDynamicExecutor(OpenSeesModelBuilder):
             "monitorElementIds": element_ids,
             "monitorSupportNodeIds": support_ids,
             "nodalResponseAvailability": self.nodal_response_availability,
-            "responseDefinition": {"displacement": "relative-to-uniformly-moving-ground",
-                "velocity": "relative-to-uniformly-moving-ground", "acceleration": "relative-to-uniformly-moving-ground",
+            "responseDefinition": {"displacement": frame,
+                "velocity": frame, "acceleration": frame,
                 "nodeComponents": ['ux', 'uy', 'uz', 'rx', 'ry', 'rz'],
                 "inactiveComponents": (['uy', 'rx', 'rz'] + ([] if self.has_frame_elements else ['ry'])
                     if self.dimension == '2d' else [] if self.has_frame_elements else ['rx','ry','rz']),
@@ -220,12 +278,7 @@ class OpenSeesDynamicExecutor(OpenSeesModelBuilder):
             "signedDisplacementAtPeak": peak["displacement"] if peak else 0.0,
             "timeOfMaxDisp": peak["time"] if peak else 0.0,
             "timeHistory": results,
-            "groundMotion": {"accelerationUnit": "m/s2", "sampleCount": len(acceleration),
-                             "inputAccelerationUnit": acceleration_unit,
-                             "sha256": hashlib.sha256(json.dumps(acceleration, separators=(',', ':'), allow_nan=False).encode()).hexdigest(),
-                             "timeStep": time_step, "duration": duration,
-                             "executedDuration": current_time,
-                             "postRecordExcitation": "zero"},
+            **excitation,
             "damping": {"ratio": damping_ratio, "method": "Rayleigh", "alphaMass": alpha_mass,
                         "betaCurrentStiffness": beta_stiffness},
             "meta": {**coordinate_contract_metadata(self.model), "responseCoordinateConvention": "global-xyz"},
@@ -236,4 +289,4 @@ class OpenSeesDynamicExecutor(OpenSeesModelBuilder):
             'duration':duration, 'dampingRatio':damping_ratio, 'direction':selected_direction,
             'monitorNodeIds':[str(n.id) for n in monitors], 'monitorElementIds':element_ids,
             'monitorSupportNodeIds':support_ids,
-            'groundMotionUnit':acceleration_unit, 'groundMotionSha256':result['groundMotion']['sha256']})
+            **settings})
