@@ -22,9 +22,10 @@ const tool = async (s: Session, name: string, args: object = {}) => JSON.parse((
 const ledger = (s: Session) => readFileSync(path.join(s.dir, 'ledger.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
 
 // Hashes captured from bf52b66, before the change; includes every description and parameter.
+// The prompt hash was updated on 2026-12-18 for the language and suggested-check rules (issue #309).
 test('all enabled: original tool contract and exact prompt except the conventions topic', async t => {
   assert.equal(sha(JSON.stringify(toolSpecs(new Set())).replace('Topics: conventions, ', 'Topics: ')), '75323ce8835e308b3abbd04e96cdd7930fc44ef0c9009e2fb36f53d044d8720b');
-  assert.equal(sha(renderPrompt(template, new Set()).replace('"structure-model" and "conventions"', '"structure-model"')), '2c9788b55c82c0c74e0323c377adc9e2f88b5dfe7fd4d9e01d3af901e9f2600c');
+  assert.equal(sha(renderPrompt(template, new Set()).replace('"structure-model" and "conventions"', '"structure-model"')), '9098e35876ce4505bf40e184e9d90f4b385aca5e7095ae1c6e6b387c15f2d47d');
   const report = await tool(session(t), 'write_model', { model: cantilever });
   assert.equal(report.valid, true);
   assert.deepEqual(Object.keys(report), ['version', 'valid', 'errors', 'modelHash', 'stats', 'loadTotals', 'evidence']);

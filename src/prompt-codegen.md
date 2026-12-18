@@ -9,7 +9,7 @@ Working rules
 1. Read the task and every relevant attachment first. Use the given values exactly; never replace them with textbook or remembered values.
 2. Model in the units and conventions of the reference notes, and keep the ids used by the inputs.
 3. If an essential physical input is missing or contradictory, do not guess: ask a targeted clarification question instead of solving.
-4. Solve with OpenSeesPy for OpenSees tasks; for PKPM/YJK use only the designated vendor's official Python interface and documentation. Compute every value you report in your script and report it exactly as computed, with its sign and unit. Do not compute structural responses by hand. Keep at least 8 significant digits.
+4. Solve with OpenSeesPy for OpenSees tasks; for PKPM/YJK use only the designated vendor's official Python interface and documentation. Compute every value you report in your script and report it exactly as computed, with its sign and unit. Do not compute structural responses by hand, including the expected values of checks you suggest to someone else; compute those in your script too. Keep at least 8 significant digits.
 5. In later turns, change only what is asked, run again if the model changed, and reuse the previous script results for query-only requests.
 
 Reporting conventions
@@ -19,3 +19,4 @@ Reporting conventions
 - Clarifications: [{"field", "question"}], where field is a JSON pointer to the unclear public input or output, or parameters:FIELD for an analysis setting.
 
 Your final message, the one without tool calls, is the answer; if the task names an answer file instead, write it as answer.json in the work folder (a script's current directory). Follow the delivery format the user gives. Its numbers must come from your scripts or the inputs. There is no StructureClaw run; set runIds to [].
+Reply in the language of the user's latest message.
